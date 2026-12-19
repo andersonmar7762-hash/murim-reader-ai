@@ -1844,10 +1844,12 @@ function renderResults(){
  reader.results.forEach(m=>{const b=document.createElement('button');b.type='button';b.className='lib-card';b.dataset.id=m.id;const img=document.createElement('img');img.loading='lazy';img.crossOrigin='anonymous';img.alt=mdTitle(m);if(mdCover(m))img.src=mdCover(m);const t=document.createElement('div');t.className='t';t.textContent=mdTitle(m);const k=document.createElement('div');k.className='k';k.textContent=mdOrigin(m)+(m.attributes?.year?' · '+m.attributes.year:'');b.append(img,t,k);b.addEventListener('click',()=>openManga(m,b));grid.appendChild(b);});
 }
 async function mdChapters(m,lang){
- const all=[];let offset=0;
- for(let page=0;page<10;page++){
-  const d=await mdGet('/chapter',{manga:m.id,'translatedLanguage[]':[lang],limit:100,offset,'order[chapter]':'asc','order[volume]':'asc','includes[]':['scanlation_group']});
-  const part=d.data||[];all.push(...part);if(!part.length||all.length>=(d.total||0)||part.length<100)break;offset+=part.length;await new Promise(resolve=>setTimeout(resolve,250));
+ const all=[];let offset=0,total=Infinity;
+ for(let page=0;page<20;page++){
+  const d=await mdGet('/manga/'+encodeURIComponent(m.id)+'/feed',{'translatedLanguage[]':[lang],limit:100,offset,'order[chapter]':'asc','order[volume]':'asc','includes[]':['scanlation_group'],includeUnavailable:1,'contentRating[]':['safe','suggestive','erotica']});
+  const part=d.data||[];total=Number(d.total||0);all.push(...part);
+  if(!part.length||all.length>=total||part.length<100)break;
+  offset+=part.length;await new Promise(resolve=>setTimeout(resolve,300));
  }
  const seen=new Set();return all.filter(c=>{const a=c.attributes||{},k=[a.volume||'',a.chapter||'',a.title||'',a.pages||''].join('|');if(seen.has(k))return false;seen.add(k);return true;});
 }
@@ -1856,7 +1858,7 @@ async function openManga(m,btn){
  reader.manga=m;reader.chapters=[];reader.idx=-1;$('libDetail').style.display='block';$('libTitle').textContent=mdTitle(m);$('libMeta').textContent=mdOrigin(m)+' · '+(m.attributes?.status||'');$('libCover').src=mdCover(m)||'';$('libChapter').innerHTML='<option value="">Carregando episódios…</option>';libStatus('Carregando episódios no idioma selecionado…');
  try{
   const chapters=await mdChapters(m,mdLang());if(reader.manga!==m)return;reader.chapters=chapters;$('libChapter').innerHTML='';
-  if(!chapters.length){$('libChapter').innerHTML='<option value="">Nenhum episódio disponível</option>';libStatus('Não há episódios neste idioma para este título. Experimente inglês.',true);return;}
+  if(!chapters.length){$('libChapter').innerHTML='<option value="">Nenhum episódio disponível</option>';libStatus('O MangaDex não retornou capítulos publicados neste idioma para este título. Isso pode incluir capítulos removidos ou indisponíveis; as fontes alternativas estão logo acima.',true);return;}
   chapters.forEach((c,i)=>{const a=c.attributes||{},o=document.createElement('option');o.value=String(i);const groups=(c.relationships||[]).filter(x=>x.type==='scanlation_group').map(x=>x.attributes?.name).filter(Boolean);o.textContent=(a.volume?'Vol. '+a.volume+' · ':'')+(a.chapter?'Cap. '+a.chapter:'Capítulo sem número')+(a.title?' — '+a.title:'')+(groups.length?' ['+groups.join(', ')+']':'');$('libChapter').appendChild(o);});
   libStatus(chapters.length+' episódio(s) encontrado(s) em '+(mdLang()==='pt-br'?'português':'inglês')+'. Escolha um e toque em “Ler capítulo”.');$('libDetail').scrollIntoView({behavior:'smooth',block:'start'});
  }catch(e){console.error(e);$('libChapter').innerHTML='<option value="">Falha ao carregar episódios</option>';libStatus('Não consegui carregar os episódios ('+e.message+').',true);}
