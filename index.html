@@ -1846,7 +1846,7 @@ function renderResults(){
 async function mdChapters(m,lang){
  const all=[];let offset=0,total=Infinity;
  for(let page=0;page<20;page++){
-  const d=await mdGet('/manga/'+encodeURIComponent(m.id)+'/feed',{'translatedLanguage[]':[lang],limit:100,offset,'order[chapter]':'asc','order[volume]':'asc','includes[]':['scanlation_group'],includeUnavailable:1,'contentRating[]':['safe','suggestive','erotica']});
+  const d=await mdGet('/manga/'+encodeURIComponent(m.id)+'/feed',{'translatedLanguage[]':[lang],limit:100,offset,'order[chapter]':'asc','order[volume]':'asc','includes[]':['scanlation_group'],'contentRating[]':['safe','suggestive','erotica']});
   const part=d.data||[];total=Number(d.total||0);all.push(...part);
   if(!part.length||all.length>=total||part.length<100)break;
   offset+=part.length;await new Promise(resolve=>setTimeout(resolve,300));
