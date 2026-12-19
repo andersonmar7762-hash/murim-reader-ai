@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1120">
-<title>Murim Reader AI — Versão 1.v.12</title>
+<title>Murim Reader AI — Versão 1.v.13</title>
 
 <!-- Bibliotecas externas via CDN -->
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -190,6 +190,7 @@
     display:flex;align-items:center;justify-content:center;margin-top:2px;padding:0 4px;
   }
   .bubble .num.manual{background:var(--accent);color:#0b1120}
+  .bubble .num.dark{background:#f59e0b;color:#2a1700}
   .bubble textarea{
     flex:1 1 auto;min-height:40px;resize:vertical;
     background:var(--bg);color:var(--text);border:1px solid var(--border);
@@ -278,8 +279,8 @@
 <div class="container">
 
   <header>
-    <h1>📖 Murim Reader AI — Versão 1.v.10</h1>
-    <p>Leitor de manhwa com OCR em balões brancos e leitura em voz alta</p>
+    <h1>📖 Murim Reader AI — Versão 1.v.13</h1>
+    <p>Leitor de manhwa com OCR em balões brancos, legendas escuras e leitura em voz alta</p>
   </header>
 
   <!-- SEÇÃO 1 -->
@@ -316,6 +317,11 @@
         <input type="checkbox" id="bubbleOnlyToggle" checked>
         <span class="track"></span>
         <span class="lbl">Ler SOMENTE nuvens e quadrados brancos</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="darkTextToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Ler também letras brancas em fundo preto (legendas e narração escura)</span>
       </label>
       <label class="switch">
         <input type="checkbox" id="strictFilterToggle" checked>
@@ -548,7 +554,10 @@ function getWorker(){
 /* Detecta balões pelo TEXTO: acha letras escuras sobre fundo claro, junta em
    linhas e blocos. Funciona para balão oval, estrelado, explosão, caixa de
    narração e pergaminho. Cenário, nuvens, pássaros e objetos não viram balão. */
-function detectWhiteBubbles(fullCanvas){
+/* inverted = false: letras escuras sobre fundo claro (balões comuns).
+   inverted = true : letras CLARAS sobre fundo ESCURO (legendas, narração em caixa preta,
+   quadros pretos). Nos dois casos a lógica é a mesma, só a polaridade muda. */
+function findTextBoxes(fullCanvas, inverted){
   const scale = Math.min(1, 720 / fullCanvas.width);
   const W = Math.max(1, Math.round(fullCanvas.width * scale));
   const H = Math.max(1, Math.round(fullCanvas.height * scale));
@@ -568,8 +577,14 @@ function detectWhiteBubbles(fullCanvas){
     for (let x = 0; x < W; x++){
       const p = y * W + x, i = p * 4;
       const g = data[i] * 0.299 + data[i+1] * 0.587 + data[i+2] * 0.114;
-      if (g < 150) dark[p] = 1;
-      if (g >= 200) rowSum++;
+      // "dark" = pixel de LETRA; a soma integral conta o pixel de FUNDO (a polaridade inverte no modo escuro)
+      if (inverted){
+        if (g >= 185) dark[p] = 1;
+        if (g <= 95) rowSum++;
+      } else {
+        if (g < 150) dark[p] = 1;
+        if (g >= 200) rowSum++;
+      }
       integ[(y + 1) * SW + (x + 1)] = integ[y * SW + (x + 1)] + rowSum;
     }
   }
@@ -612,7 +627,7 @@ function detectWhiteBubbles(fullCanvas){
     }
     const w = maxX - minX + 1, h = maxY - minY + 1;
     if (h < 6 || h > 70 || w > 90 || area < 8) continue;
-    if (area / (w * h) < 0.12 || w / h > 4) continue;
+    if (area / (w * h) < 0.12 || w / h > (inverted ? 5 : 4)) continue;
     const pad = Math.max(4, Math.round(h * 0.7));
     if (lightFrac(minX - pad, minY - pad, maxX + pad, maxY + pad) < 0.45) continue;
     comps.push({ x: minX, y: minY, w, h, area, cx: minX + w / 2, cy: minY + h / 2 });
@@ -714,7 +729,8 @@ function detectWhiteBubbles(fullCanvas){
       total += l.n; hs += l.h * l.n; ink += l.ink; maxLine = Math.max(maxLine, l.n);
     });
     const avgH = hs / total;
-    if (total < 3 || maxLine < 3 || (x1 - x0) < 14) return;
+    const minLetters = inverted ? 4 : 3;   // no escuro exige um pouco mais, para não confundir brilhos da arte com texto
+    if (total < minLetters || maxLine < minLetters || (x1 - x0) < 14) return;
     // texto tem "tinta" compacta; riscos e pássaros espalhados têm densidade baixíssima
     const dens = ink / Math.max(1, (x1 - x0) * (y1 - y0));
     if (dens < 0.05 || dens > 0.6) return;
@@ -749,8 +765,39 @@ function detectWhiteBubbles(fullCanvas){
     const y = Math.max(0, Math.floor(b.y0 * inv));
     const x2 = Math.min(fullCanvas.width, Math.ceil(b.x1 * inv));
     const y2 = Math.min(fullCanvas.height, Math.ceil(b.y1 * inv));
-    return { x, y, w: x2 - x, h: y2 - y };
+    return { x, y, w: x2 - x, h: y2 - y, dark: !!inverted };
   });
+}
+
+/* parte da MENOR caixa que está coberta pela outra (0 a 1) */
+function overlapOfSmaller(a, b){
+  const iw = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const ih = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (iw <= 0 || ih <= 0) return 0;
+  return (iw * ih) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
+}
+
+/* Balões comuns + (opcional) texto claro em fundo escuro, na ordem de leitura */
+function detectWhiteBubbles(fullCanvas, withDark){
+  const normal = findTextBoxes(fullCanvas, false);
+  if (!withDark) return normal;
+  // o que já foi achado como balão claro tem prioridade sobre a leitura "escura"
+  const extra = findTextBoxes(fullCanvas, true)
+    .filter(d => !normal.some(b => overlapOfSmaller(d, b) > 0.3));
+  if (!extra.length) return normal;
+
+  const boxes = normal.concat(extra);
+  const rowTol = 40 / Math.min(1, 720 / fullCanvas.width);   // mesma tolerância de linha de antes, na escala original
+  boxes.sort((a, b) => a.y - b.y);
+  const rows = [];
+  boxes.forEach(b => {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(b.y - last.y) <= rowTol) last.items.push(b);
+    else rows.push({ y: b.y, items: [b] });
+  });
+  const ordered = [];
+  rows.forEach(r => { r.items.sort((a, b) => a.x - b.x); r.items.forEach(b => ordered.push(b)); });
+  return ordered;
 }
 
 /* Prévias em JPEG (0.82, largura máx 680) */
@@ -763,17 +810,18 @@ function makePreview(canvas, boxes){
   ctx.drawImage(canvas, 0, 0, c.width, c.height);
   if (boxes && boxes.length){
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#22c55e';
     ctx.font = 'bold 16px system-ui, Arial';
     ctx.textBaseline = 'top';
     boxes.forEach((b, i) => {
       const x = b.x * s, y = b.y * s, w = b.w * s, h = b.h * s;
+      const col = b.dark ? '#f59e0b' : '#22c55e';   // âmbar = letras brancas em fundo escuro
+      ctx.strokeStyle = col;
       ctx.strokeRect(x, y, w, h);
       const label = String(i + 1);
       const tw = ctx.measureText(label).width + 10;
-      ctx.fillStyle = '#22c55e';
+      ctx.fillStyle = col;
       ctx.fillRect(x, y, tw, 22);
-      ctx.fillStyle = '#052e16';
+      ctx.fillStyle = b.dark ? '#2a1700' : '#052e16';
       ctx.fillText(label, x + 5, y + 3);
     });
   }
@@ -973,7 +1021,7 @@ function createBubbleEl(page, b, pendingText){
   wrap.dataset.bid = b.id;
 
   const num = document.createElement('div');
-  num.className = 'num' + (b.n ? '' : ' manual');
+  num.className = 'num' + (b.n ? '' : ' manual') + (b.dark ? ' dark' : '');
   num.textContent = b.n ? String(b.n) : '+';
 
   const ta = document.createElement('textarea');
@@ -1105,20 +1153,60 @@ function overallProgress(frac, label){
   setProgress(((state.doneJobs + frac) / total) * 100, label);
 }
 
-function cropForOcr(canvas, box){
+function cropForOcr(canvas, box, invert){
   const pad = 8, margin = 12;
   const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
   const w = Math.min(canvas.width - x, box.w + pad * 2);
   const h = Math.min(canvas.height - y, box.h + pad * 2);
   let s = 1;
   if (w < 400) s = Math.min(3, 400 / w);
+  const dw = Math.round(w * s), dh = Math.round(h * s);
   const c = document.createElement('canvas');
-  c.width = Math.round(w * s) + margin * 2;
-  c.height = Math.round(h * s) + margin * 2;
+  c.width = dw + margin * 2;
+  c.height = dh + margin * 2;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(canvas, x, y, w, h, margin, margin, Math.round(w * s), Math.round(h * s));
+  if (!invert){
+    ctx.drawImage(canvas, x, y, w, h, margin, margin, dw, dh);
+    return c;
+  }
+
+  // Letras claras em fundo escuro: o Tesseract lê bem melhor letra ESCURA em fundo CLARO.
+  // Passa para cinza, acha o ponto de corte (Otsu) e inverte: letra vira preta, fundo vira branco.
+  const t = document.createElement('canvas');
+  t.width = dw; t.height = dh;
+  const tctx = t.getContext('2d', { willReadFrequently: true });
+  tctx.drawImage(canvas, x, y, w, h, 0, 0, dw, dh);
+  const img = tctx.getImageData(0, 0, dw, dh);
+  const d = img.data;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4){
+    const g = Math.round(d[i] * 0.299 + d[i+1] * 0.587 + d[i+2] * 0.114);
+    d[i] = g;            // guarda só o cinza no canal R
+    hist[g]++;
+  }
+  const total = dw * dh;
+  let sumAll = 0;
+  for (let k = 0; k < 256; k++) sumAll += k * hist[k];
+  let wB = 0, sumB = 0, best = -1, thr = 128;
+  for (let k = 0; k < 256; k++){
+    wB += hist[k];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sumB += k * hist[k];
+    const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+    const v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best){ best = v; thr = k; }
+  }
+  for (let i = 0; i < d.length; i += 4){
+    const v = d[i] > thr ? 0 : 255;   // claro (letra) -> preto; escuro (fundo) -> branco
+    d[i] = d[i+1] = d[i+2] = v;
+    d[i+3] = 255;
+  }
+  tctx.putImageData(img, 0, 0);
+  ctx.drawImage(t, margin, margin);
   return c;
 }
 
@@ -1220,9 +1308,11 @@ async function processPage(page, session){
   page.bubbles = page.bubbles.filter(b => b.manual);
 
   let boxes;
+  const withDark = bubbleOnly && $('darkTextToggle').checked;
+  page.darkText = withDark;
   if (bubbleOnly){
     await new Promise(r => setTimeout(r, 0));
-    boxes = detectWhiteBubbles(canvas);
+    boxes = detectWhiteBubbles(canvas, withDark);
     page.originalImageUrl = makePreview(canvas, null);
     // só marca em verde DEPOIS que o OCR confirmar que há letras
     page.markedImageUrl = page.originalImageUrl;
@@ -1240,7 +1330,7 @@ async function processPage(page, session){
   // cria as falas vazias para aparecerem já na tela
   const detected = boxes.map((box, i) => ({
     id: 'b' + (state.nextId++), raw: '', text: '', edited: false, manual: false,
-    removed: 0, n: bubbleOnly ? i + 1 : 0, box
+    removed: 0, n: bubbleOnly ? i + 1 : 0, box, dark: !!box.dark
   }));
   if (!bubbleOnly) detected.forEach((b, i) => { b.n = i + 1; });
   page.bubbles = detected.concat(page.bubbles);
@@ -1279,7 +1369,7 @@ async function processPage(page, session){
     setPageStatus(page, 'OCR ' + (i + 1) + '/' + detected.length, 'work');
     overallProgress(0.1 + 0.9 * (i / detected.length),
       'Página ' + n + ': lendo texto ' + (i + 1) + '/' + detected.length);
-    const crop = cropForOcr(canvas, b.box);
+    const crop = cropForOcr(canvas, b.box, !!b.box.dark);
     let raw = '';
     try{
       const res = await worker.recognize(crop);
@@ -1313,7 +1403,7 @@ async function processPage(page, session){
   if (bubbleOnly){
     // descarta quadrados brancos em que o OCR não achou palavras
     const letters = s => (String(s || '').match(/\p{L}/gu) || []).length;
-    const keep = detected.filter(b => letters(b.raw) >= 2);
+    const keep = detected.filter(b => letters(b.raw) >= (b.dark ? 3 : 2));   // no escuro pede um pouco mais de certeza
     page.bubbles = page.bubbles.filter(b => b.manual || keep.includes(b));
     keep.forEach((b, i) => { b.n = i + 1; });
     page.markedImageUrl = makePreview(canvas, keep.map(b => b.box));
@@ -1585,9 +1675,12 @@ function clearAll(){
 
 function reapplyFilter(){
   const bo = $('bubbleOnlyToggle').checked;
+  const dk = $('darkTextToggle').checked;
   let needsOcr = false;
   state.pages.forEach(p => {
-    if (p.mode && p.mode !== (bo ? 'bubble' : 'full') && p.blob){
+    const modeChanged = p.mode && p.mode !== (bo ? 'bubble' : 'full');
+    const darkChanged = bo && p.mode === 'bubble' && !!p.darkText !== dk;   // ligou/desligou as letras claras
+    if ((modeChanged || darkChanged) && p.blob){
       if (!state.queue.includes(p)){ enqueue(p); needsOcr = true; }
     } else {
       applyFilter(p);
@@ -2066,6 +2159,7 @@ $('fileInput').addEventListener('change', e => { handleFiles(e.target.files).fin
 $('folderInput').addEventListener('change', e => { handleFiles(e.target.files).finally(() => { e.target.value = ''; }); });
 $('clearBtn').addEventListener('click', clearAll);
 $('reapplyBtn').addEventListener('click', reapplyFilter);
+$('darkTextToggle').addEventListener('change', reapplyFilter);
 $('urlBtn').addEventListener('click', loadFromUrl);
 $('chapterPageBtn').addEventListener('click', importChapterPage);
 $('chapterPageUrl').addEventListener('keydown', e => { if (e.key === 'Enter') importChapterPage(); });
