@@ -265,6 +265,7 @@
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .lib-card .k{padding:0 7px 7px;font-size:.68rem;color:var(--accent)}
   #libDetail{display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+  .lib-source-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.lib-source-links a{display:inline-flex;padding:9px 12px;border:1px solid var(--border);border-radius:999px;color:var(--accent);text-decoration:none;background:var(--card2);font-size:.92rem}.lib-source-caption{width:100%;color:var(--muted);font-size:.9rem;line-height:1.4}
   .lib-head{display:flex;gap:12px;align-items:flex-start}
   .lib-head img{width:70px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:#000;flex:0 0 auto}
   .lib-info b{display:block;font-size:1rem}
@@ -372,6 +373,7 @@
     </div>
     <p class="hint">Pesquise pelo nome verdadeiro do mangá. Escolha um resultado para ver os episódios disponíveis no idioma selecionado.</p>
     <div id="libStatus"></div>
+    <div id="libSourceLinks" class="lib-source-links" aria-live="polite"></div>
     <div id="libResults" class="lib-grid"></div>
 
     <div id="libDetail">
@@ -1803,7 +1805,15 @@ async function mdGet(path,params){
  if(!r.ok)throw new Error(r.status===429?'limite de consultas atingido (429)':'MangaDex respondeu '+r.status);
  return r.json();
 }
-function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}
+function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}function renderSourceSearchLinks(term){
+ const box=$('libSourceLinks');box.innerHTML='';
+ const caption=document.createElement('div');caption.className='lib-source-caption';
+ caption.textContent='Outras fontes: toque para pesquisar este título. A disponibilidade dos capítulos depende de cada site.';
+ box.appendChild(caption);
+ const sources=['MangaLivre','MangaOwl','MangaTown','MangaRead','ReManga','NineManga','MangaChan','MangaDex'];
+ sources.forEach(name=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href='https://www.google.com/search?q='+encodeURIComponent(name+' '+term+' mangá capítulos');a.textContent=name+' ↗';box.appendChild(a);});
+}
+
 function mdTitle(m){const t=m.attributes?.title||{};return t['pt-br']||t.en||Object.values(t)[0]||'Sem título';}
 function mdAltTitles(m){return (m.attributes?.altTitles||[]).flatMap(x=>Object.values(x||{}));}
 function normalizeMangaTitle(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');}
@@ -1813,7 +1823,7 @@ function mdOrigin(m){const l=m.attributes?.originalLanguage||'';return l==='ko'?
 function mdLang(){return $('libLang').value==='en'?'en':'pt-br';}
 async function libSearch(term){
  term=(term||$('libTerm').value).trim();if(!term){libStatus('Digite o nome do mangá para pesquisar.',true);return;}
- $('libTerm').value=term;$('libResults').innerHTML='';$('libDetail').style.display='none';reader.manga=null;reader.chapters=[];reader.idx=-1;libStatus('Pesquisando títulos no MangaDex…');
+ $('libTerm').value=term;$('libResults').innerHTML='';$('libDetail').style.display='none';reader.manga=null;reader.chapters=[];reader.idx=-1;renderSourceSearchLinks(term);libStatus('Pesquisando no MangaDex e disponibilizando outras fontes…');
  try{
   const d=await mdGet('/manga',{title:term,limit:100,offset:0,'order[relevance]':'desc','includes[]':['cover_art']});
   let rows=d.data||[];const origin=$('libOrigin').value;
