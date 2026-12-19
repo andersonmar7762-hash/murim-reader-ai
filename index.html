@@ -1927,10 +1927,15 @@ function renderSourceSearchLinks(term){
  box.appendChild(caption);
  const q=encodeURIComponent(term);
  const sources=[
+  {name:'WEBTOON (oficial)',url:'https://www.webtoons.com/en/search?keyword='+q},
+  {name:'MANGA Plus (oficial)',url:'https://mangaplus.shueisha.co.jp/'},
+  {name:'Tapas (oficial)',url:'https://tapas.io/search?q='+q},
   {name:'Tappytoon (oficial)',url:'https://www.tappytoon.com/en/search?keyword='+q},
-  {name:'Mangá Livre (site externo)',url:'https://mangalivre.net/'},
+  {name:'MangaLivre',url:'https://mangalivre.net/'},
+  {name:'MangaFlix',url:'https://mangaflix.net/br/browse'},
+  {name:'GoMangas',url:'https://gomangas.com/mangas'},
   {name:'Pesquisar título na web',url:'https://www.google.com/search?q='+encodeURIComponent('"'+term+'" manhwa official chapters')},
-  {name:'Pesquisar outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' manhwa chapters')}
+  {name:'Pesquisar outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' manga manhwa chapters')}
  ];
  sources.forEach(source=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href=source.url;a.textContent=source.name+' ↗';box.appendChild(a);});
 }
