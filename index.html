@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1120">
-<title>Murim Reader AI — Versão 1.v.14</title>
+<title>Murim Reader AI — Versão 1.v.15</title>
 
 <!-- Bibliotecas externas via CDN -->
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -192,6 +192,7 @@
   .bubble .num.manual{background:var(--accent);color:#0b1120}
   .bubble .num.dark{background:#f59e0b;color:#2a1700}
   .bubble .num.color{background:#c084fc;color:#2e1065}
+  .bubble .num{cursor:pointer;user-select:none}
   .bubble textarea{
     flex:1 1 auto;min-height:40px;resize:vertical;
     background:var(--bg);color:var(--text);border:1px solid var(--border);
@@ -216,6 +217,7 @@
   #player .inner{max-width:900px;margin:0 auto}
   #player .controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
   #player .controls .btn{padding:10px 4px;font-size:.85rem}
+  #player .controls.two{grid-template-columns:repeat(2,1fr);margin-top:8px}
   #player .speed{display:flex;align-items:center;gap:10px;margin-top:8px}
   #player .speed label{font-size:.82rem;color:var(--muted);white-space:nowrap}
   #player .speed input[type=range]{flex:1;accent-color:#38bdf8}
@@ -280,7 +282,7 @@
 <div class="container">
 
   <header>
-    <h1>📖 Murim Reader AI — Versão 1.v.14</h1>
+    <h1>📖 Murim Reader AI — Versão 1.v.15</h1>
     <p>Leitor de manhwa com OCR em balões brancos, legendas escuras, palavras coloridas e leitura em voz alta</p>
   </header>
 
@@ -459,6 +461,10 @@
       <button class="btn" id="pauseBtn" type="button">⏸ Pausar</button>
       <button class="btn" id="resumeBtn" type="button">⏯ Cont.</button>
       <button class="btn danger" id="stopBtn" type="button">⏹ Parar</button>
+    </div>
+    <div class="controls two">
+      <button class="btn" id="prevBtn" type="button">⏮ Fala anterior</button>
+      <button class="btn" id="nextBtn" type="button">Próxima fala ⏭</button>
     </div>
     <div class="speed">
       <label for="rateRange">Velocidade</label>
@@ -1048,6 +1054,11 @@ function createBubbleEl(page, b, pendingText){
   const num = document.createElement('div');
   num.className = 'num' + (b.n ? '' : ' manual') + (b.dark ? ' dark' : '') + (b.color ? ' color' : '');
   num.textContent = b.n ? String(b.n) : '+';
+  num.title = 'Tocar para ler a partir desta fala';
+  num.addEventListener('click', () => {
+    const k = collectItems().findIndex(x => x.bubble === b);
+    if (k >= 0) jumpTo(k);
+  });
 
   const ta = document.createElement('textarea');
   ta.value = b.text || '';
@@ -2042,6 +2053,7 @@ function startSpeech(auto){
   playToken++;
   synth.cancel();
   playing = true;
+  keepAwake(true);
   let start = 0;
   if (auto !== true){
     // começa pela primeira página visível na tela
@@ -2062,6 +2074,7 @@ function maybeAutoStart(){
 
 function stopSpeech(){
   playing = false;
+  keepAwake(false);
   playToken++;
   if (synth) synth.cancel();
   currentIdx = -1;
@@ -2072,6 +2085,45 @@ function stopSpeech(){
   $('posWrap').style.display = 'none';
   $('posBar').style.width = '0%';
 }
+
+/* Pula direto para a fala de número idx (0 = primeira com texto): usado pelos botões
+   "Fala anterior" / "Próxima fala" e pelo toque no número da fala. */
+function jumpTo(idx){
+  if (!synth) return;
+  const list = collectItems();
+  if (!list.length) return;
+  idx = Math.max(0, Math.min(list.length - 1, idx));
+  userStopped = false;
+  playToken++;
+  synth.cancel();
+  if (synth.paused) synth.resume();
+  playing = true;
+  keepAwake(true);
+  const tok = playToken;
+  setTimeout(() => waitForMore(null, idx, tok), 60);
+}
+
+/* Mantém a tela acesa enquanto a leitura está tocando (no celular a tela apagando corta a voz). */
+let wakeLock = null;
+async function keepAwake(on){
+  try{
+    if (on){
+      if (!navigator.wakeLock || wakeLock) return;
+      const lock = await navigator.wakeLock.request('screen');
+      if (!playing){ lock.release(); return; }      // parou enquanto o pedido estava em andamento
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } else if (wakeLock){
+      const lock = wakeLock;
+      wakeLock = null;
+      await lock.release();
+    }
+  }catch(e){ wakeLock = null; }
+}
+// o navegador solta a trava quando a aba fica oculta: pede de novo ao voltar
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && playing) keepAwake(true);
+});
 
 /* ============================================================
    BIBLIOTECA (MangaDex): pesquisa, episódios e leitura
@@ -2240,6 +2292,8 @@ $('playBtn').addEventListener('click', () => { userStopped = false; startSpeech(
 $('pauseBtn').addEventListener('click', () => { if (synth) synth.pause(); });
 $('resumeBtn').addEventListener('click', () => { if (synth) synth.resume(); });
 $('stopBtn').addEventListener('click', () => { userStopped = true; stopSpeech(); });
+$('prevBtn').addEventListener('click', () => jumpTo(Math.max(0, currentIdx - 1)));
+$('nextBtn').addEventListener('click', () => jumpTo(currentIdx + 1));
 $('rateRange').addEventListener('input', e => {
   rate = parseFloat(e.target.value) || 1;
   $('rateLabel').textContent = rate.toFixed(1) + 'x';
@@ -2283,6 +2337,28 @@ if (synth){
   pickVoice();
 }
 window.addEventListener('beforeunload', () => { if (synth) synth.cancel(); });
+
+/* Lembra as chaves e a velocidade da voz entre visitas */
+const PERSIST_IDS = ['bubbleOnlyToggle', 'darkTextToggle', 'colorTextToggle', 'strictFilterToggle',
+  'showPreviewToggle', 'markBubblesToggle', 'autoReadToggle', 'libAutoNext', 'libSaver'];
+try{
+  const saved = JSON.parse(localStorage.getItem('murimSettings') || '{}');
+  PERSIST_IDS.forEach(id => { if (typeof saved[id] === 'boolean') $(id).checked = saved[id]; });
+  if (typeof saved.rate === 'number' && saved.rate >= 0.6 && saved.rate <= 2){
+    rate = saved.rate;
+    $('rateRange').value = String(rate);
+    $('rateLabel').textContent = rate.toFixed(1) + 'x';
+  }
+}catch(e){}
+function saveSettings(){
+  try{
+    const o = { rate };
+    PERSIST_IDS.forEach(id => { o[id] = $(id).checked; });
+    localStorage.setItem('murimSettings', JSON.stringify(o));
+  }catch(e){}
+}
+PERSIST_IDS.forEach(id => $(id).addEventListener('change', saveSettings));
+$('rateRange').addEventListener('input', saveSettings);
 
 updateCounters();
 })();
