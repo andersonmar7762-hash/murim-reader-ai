@@ -420,10 +420,10 @@
       <button class="btn primary" id="urlBtn" type="button">Carregar</button>
     </div>
     <div class="lib-import-tools">
-      <div><b>Importador universal de capítulo</b><small>Cole o endereço público de uma página de capítulo. O leitor tentará localizar imagens da página e enviá-las ao OCR. Sites com login, bloqueios ou proteção podem não permitir a importação.</small></div>
+      <div><b>Importador universal de capítulo</b><small>Cole os endereços públicos dos capítulos de diferentes sites, separados por ponto e vírgula ou em linhas diferentes. O leitor tenta cada fonte, compara as imagens e ignora páginas repetidas. Sites com login, bloqueios ou proteção podem não permitir a importação.</small></div>
       <div class="url-row" style="width:100%">
-        <input type="text" id="chapterPageUrl" placeholder="https://site.com/manga/capitulo-1" inputmode="url" autocomplete="url">
-        <button class="btn primary" id="chapterPageBtn" type="button">Buscar imagens</button>
+        <input type="text" id="chapterPageUrl" placeholder="URL do capítulo 1; URL do capítulo 2; URL de outro site" inputmode="url" autocomplete="url">
+        <button class="btn primary" id="chapterPageBtn" type="button">Buscar em todas as fontes</button>
       </div>
     </div>
     <div id="corsNotice"></div>
@@ -1416,46 +1416,104 @@ function showCors(msg){
   n.textContent = msg;
 }
 
-async function importChapterPage(){
- const field=$('chapterPageUrl'),btn=$('chapterPageBtn'),raw=(field.value||'').trim();
- if(!raw)return;
- let pageUrl;
- try{pageUrl=new URL(raw);if(!['http:','https:'].includes(pageUrl.protocol))throw new Error('Use um endereço HTTP ou HTTPS.');if(['localhost','127.0.0.1','::1'].includes(pageUrl.hostname))throw new Error('Endereço local não permitido.');}
- catch(e){showCors('Endereço inválido: '+e.message);return;}
- btn.disabled=true;btn.textContent='Procurando…';showCors('Analisando a página e procurando imagens públicas…');
+const importedImageFingerprints=[];
+async function imageFingerprint(blob){
+ const bitmap=await createImageBitmap(blob);
  try{
-  const response=await fetch(mdProxy(pageUrl.href),{headers:{Accept:'text/html,application/xhtml+xml'} ,credentials:'omit'});
-  if(!response.ok)throw new Error('O site respondeu HTTP '+response.status+'.');
-  const html=await response.text();
-  if(!html||html.length>12000000)throw new Error('A página está vazia ou é grande demais para analisar.');
-  const doc=new DOMParser().parseFromString(html,'text/html');
-  const found=new Set();
-  const attrs=['src','data-src','data-original','data-lazy-src','data-url','data-image'];
-  doc.querySelectorAll('img,source').forEach(el=>{
-   attrs.forEach(a=>{const v=el.getAttribute(a);if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}});
-   const srcset=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';
-   srcset.split(',').forEach(part=>{const v=part.trim().split(/\\s+/)[0];if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}});
-  });
-  const urls=Array.from(found).filter(u=>{try{const x=new URL(u);return ['http:','https:'].includes(x.protocol)&&!/(avatar|logo|icon|banner|sprite|emoji)/i.test(x.pathname); }catch(e){return false;}}).slice(0,120);
-  if(!urls.length)throw new Error('Não encontrei imagens incorporadas no HTML público. O site pode carregar as páginas por JavaScript ou exigir acesso autorizado.');
-  const sources=[];let failed=0;
-  for(let i=0;i<urls.length;i++){
-   try{
-    const imageResponse=await fetch(mdProxy(urls[i]),{credentials:'omit',headers:{Accept:'image/avif,image/webp,image/*,*/*'}});
-    if(!imageResponse.ok)throw new Error('HTTP '+imageResponse.status);
-    const type=(imageResponse.headers.get('content-type')||'').toLowerCase();
-    if(type&&!type.startsWith('image/'))throw new Error('Resposta não é imagem');
-    const blob=await imageResponse.blob();
-    if(!blob.size)throw new Error('Imagem vazia');
-    const name=decodeURIComponent(new URL(urls[i]).pathname.split('/').pop()||('pagina-'+(i+1)));
-    sources.push({blob,name});
-   }catch(e){failed++;}
+  const w=9,h=8,c=document.createElement('canvas');c.width=w;c.height=h;
+  const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bitmap,0,0,w,h);
+  const px=ctx.getImageData(0,0,w,h).data;let bits='';
+  for(let y=0;y<h;y++)for(let x=0;x<8;x++){
+   const a=(y*w+x)*4,b=(y*w+x+1)*4;
+   const ga=px[a]*.299+px[a+1]*.587+px[a+2]*.114;
+   const gb=px[b]*.299+px[b+1]*.587+px[b+2]*.114;
+   bits+=ga>gb?'1':'0';
   }
-  if(!sources.length)throw new Error('As imagens foram encontradas, mas o navegador não conseguiu baixá-las. O site pode bloquear acesso externo.');
-  userStopped=false;addSources(sources);runQueue();field.value='';
-  showCors(sources.length+' imagem(ns) importada(s) e enviada(s) ao OCR.'+(failed?' '+failed+' imagem(ns) não puderam ser baixadas.':''));
- }catch(e){console.error(e);showCors('Não foi possível importar esta página: '+e.message+' Se você tiver acesso ao capítulo, também pode baixar as páginas e usar Importar arquivos.');}
- finally{btn.disabled=false;btn.textContent='Buscar imagens';}
+  return bits;
+ }finally{bitmap.close();}
+}
+function fingerprintIsDuplicate(fp){
+ let best=65;
+ for(const old of importedImageFingerprints){
+  let d=0;for(let i=0;i<64;i++)if(fp[i]!==old[i])d++;
+  if(d<best)best=d;
+  if(d<=4)return true;
+ }
+ return false;
+}
+async function importChapterPage(){
+ const field=$('chapterPageUrl'),btn=$('chapterPageBtn');
+ const raw=(field.value||'').trim();
+ if(!raw)return;
+ const entries=raw.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean);
+ const pageUrls=[];
+ for(const entry of entries){
+  try{
+   const u=new URL(entry);
+   if(!['http:','https:'].includes(u.protocol)||['localhost','127.0.0.1','::1'].includes(u.hostname))continue;
+   if(!pageUrls.some(x=>x.href===u.href))pageUrls.push(u);
+  }catch(e){}
+ }
+ if(!pageUrls.length){showCors('Cole um ou mais endereços públicos HTTP/HTTPS, separados por ponto e vírgula.');return;}
+ btn.disabled=true;btn.textContent='Buscando fontes…';
+ let totalAdded=0,totalDuplicates=0,totalFailed=0,sourceReports=[];
+ try{
+  for(let sourceIndex=0;sourceIndex<pageUrls.length;sourceIndex++){
+   const pageUrl=pageUrls[sourceIndex];
+   showCors('Fonte '+(sourceIndex+1)+' de '+pageUrls.length+': analisando '+pageUrl.hostname+'…');
+   try{
+    const response=await fetch(mdProxy(pageUrl.href),{headers:{Accept:'text/html,application/xhtml+xml'},credentials:'omit'});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const html=await response.text();
+    if(!html||html.length>12000000)throw new Error('página vazia ou grande demais');
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const found=new Set();
+    const attrs=['src','data-src','data-original','data-lazy-src','data-url','data-image','data-ks-lazyload','data-cfsrc'];
+    doc.querySelectorAll('img,source,video').forEach(el=>{
+     attrs.forEach(a=>{const v=el.getAttribute(a);if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}});
+     ['srcset','data-srcset'].forEach(a=>(el.getAttribute(a)||'').split(',').forEach(part=>{
+      const v=part.trim().split(/\s+/)[0];if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}
+     }));
+    });
+    doc.querySelectorAll('[style*="background"]').forEach(el=>{
+     const st=el.getAttribute('style')||'',m=st.match(/url\(["']?(.*?)["']?\)/i);
+     if(m)try{found.add(new URL(m[1],pageUrl).href);}catch(e){}
+    });
+    const urls=Array.from(found).filter(u=>{
+     try{const x=new URL(u);return ['http:','https:'].includes(x.protocol)&&!/(avatar|logo|icon|banner|sprite|emoji|advert|adsystem)/i.test(x.pathname);}
+     catch(e){return false;}
+    }).slice(0,160);
+    if(!urls.length)throw new Error('nenhuma imagem encontrada no HTML público');
+    const sources=[];
+    for(let i=0;i<urls.length;i++){
+     try{
+      const ir=await fetch(mdProxy(urls[i]),{credentials:'omit',headers:{Accept:'image/avif,image/webp,image/*,*/*'}});
+      if(!ir.ok)throw new Error('HTTP '+ir.status);
+      const type=(ir.headers.get('content-type')||'').toLowerCase();
+      if(type&&!type.startsWith('image/'))throw new Error('não é imagem');
+      const blob=await ir.blob();if(!blob.size)throw new Error('imagem vazia');
+      const fp=await imageFingerprint(blob);
+      if(fingerprintIsDuplicate(fp)){totalDuplicates++;continue;}
+      importedImageFingerprints.push(fp);
+      const name=decodeURIComponent(new URL(urls[i]).pathname.split('/').pop()||('pagina-'+(i+1)));
+      sources.push({blob,name});
+     }catch(e){totalFailed++;}
+    }
+    if(sources.length){
+     userStopped=false;addSources(sources);totalAdded+=sources.length;
+     sourceReports.push(pageUrl.hostname+': '+sources.length+' nova(s)');
+    }else sourceReports.push(pageUrl.hostname+': sem imagens novas');
+   }catch(e){
+    sourceReports.push(pageUrl.hostname+': não foi possível acessar ('+e.message+')');
+   }
+  }
+  if(totalAdded){runQueue();field.value='';}
+  const summary=sourceReports.join(' | ');
+  showCors((totalAdded?totalAdded+' imagem(ns) diferente(s) importada(s). ':'Nenhuma imagem nova foi importada. ')+
+   (totalDuplicates?totalDuplicates+' repetida(s) ignorada(s). ':'')+
+   (totalFailed?totalFailed+' arquivo(s) não puderam ser baixados. ':'')+summary+
+   (pageUrls.length===1?' Para tentar outras fontes, cole também os endereços dos capítulos dessas fontes, separados por ponto e vírgula.':''));
+ }finally{btn.disabled=false;btn.textContent='Buscar em todas as fontes';}
 }
 
 async function loadFromUrl(){
