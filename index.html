@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1120">
+<title>Murim Reader AI — Versão 1.v.9</title>
+
+<!-- Bibliotecas externas via CDN -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+</script>
+
+<style>
+  :root{
+    --bg:#0b1120;
+    --card:#111827;
+    --card2:#1f2937;
+    --border:#334155;
+    --text:#f1f5f9;
+    --muted:#94a3b8;
+    --accent:#38bdf8;
+    --green:#22c55e;
+    --danger:#f87171;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    line-height:1.45;
+    padding:16px 14px 300px;
+  }
+  .container{max-width:900px;margin:0 auto}
+  header{text-align:center;margin-bottom:18px}
+  header h1{margin:0;font-size:1.45rem;color:var(--accent);letter-spacing:.3px}
+  header p{margin:6px 0 0;color:var(--muted);font-size:.9rem}
+
+  .card{
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:14px;
+    padding:16px;
+    margin-bottom:16px;
+  }
+  .card h2{margin:0 0 12px;font-size:1.05rem;color:var(--text)}
+  .card h2 .n{
+    display:inline-block;background:var(--accent);color:#0b1120;
+    width:24px;height:24px;border-radius:50%;text-align:center;line-height:24px;
+    font-size:.85rem;font-weight:700;margin-right:8px;
+  }
+
+  .uploads{display:grid;grid-template-columns:1fr;gap:12px}
+  @media(min-width:640px){.uploads{grid-template-columns:1fr 1fr}}
+  .upload{
+    position:relative;
+    background:var(--card2);
+    border:2px dashed var(--border);
+    border-radius:12px;
+    padding:22px 14px;
+    text-align:center;
+    overflow:hidden;
+    transition:border-color .2s,background .2s;
+  }
+  .upload:hover{border-color:var(--accent)}
+  .upload .ico{font-size:1.8rem;display:block;margin-bottom:6px}
+  .upload strong{display:block;color:var(--accent)}
+  .upload small{color:var(--muted)}
+  .upload input[type=file]{
+    position:absolute;inset:0;width:100%;height:100%;
+    opacity:0;cursor:pointer;font-size:200px;
+  }
+
+  .btn{
+    background:var(--card2);color:var(--text);
+    border:1px solid var(--border);border-radius:10px;
+    padding:10px 14px;font-size:.92rem;cursor:pointer;font-family:inherit;
+    transition:background .15s,border-color .15s;
+  }
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);color:#0b1120;border-color:var(--accent);font-weight:700}
+  .btn.danger{color:var(--danger)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+
+  /* Switches */
+  .switches{display:grid;gap:10px;margin-top:14px}
+  .switch{
+    position:relative;display:flex;align-items:center;gap:12px;
+    background:var(--card2);border:1px solid var(--border);
+    border-radius:10px;padding:10px 12px;cursor:pointer;user-select:none;
+  }
+  .switch input{position:absolute;opacity:0;width:1px;height:1px}
+  .switch .track{
+    flex:0 0 42px;height:24px;background:#475569;border-radius:999px;
+    position:relative;transition:background .2s;
+  }
+  .switch .track::after{
+    content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+    background:#fff;border-radius:50%;transition:transform .2s;
+  }
+  .switch input:checked + .track{background:var(--accent)}
+  .switch input:checked + .track::after{transform:translateX(18px)}
+  .switch input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
+  .switch .lbl{font-size:.92rem}
+
+  /* Contadores */
+  .counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+  .counter{
+    background:var(--card2);border:1px solid var(--border);
+    border-radius:10px;padding:10px 4px;text-align:center;
+  }
+  .counter b{display:block;font-size:1.3rem;color:var(--accent)}
+  .counter span{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+
+  /* Progresso */
+  #progressWrap{display:none;margin-top:14px}
+  .bar{height:12px;background:var(--card2);border:1px solid var(--border);border-radius:999px;overflow:hidden}
+  .bar > div{height:100%;width:0;background:linear-gradient(90deg,#0ea5e9,#38bdf8);transition:width .25s}
+  .progress-info{display:flex;justify-content:space-between;gap:10px;margin-top:6px;font-size:.82rem;color:var(--muted)}
+
+  /* Galeria */
+  #selectedGalleryWrap{display:none;margin-top:16px}
+  #selectedGalleryWrap h3{margin:0 0 8px;font-size:.9rem;color:var(--muted);font-weight:600}
+  #selectedGallery{
+    display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;
+  }
+  #selectedGallery .thumb{
+    flex:0 0 auto;width:64px;height:90px;border-radius:8px;overflow:hidden;
+    border:2px solid var(--border);background:var(--card2);cursor:pointer;position:relative;
+  }
+  #selectedGallery .thumb:hover{border-color:var(--accent)}
+  #selectedGallery .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  #selectedGallery .thumb span{
+    position:absolute;left:0;bottom:0;right:0;background:rgba(11,17,32,.8);
+    font-size:.68rem;text-align:center;padding:1px 0;
+  }
+
+  /* URL */
+  .url-row{display:flex;gap:10px;flex-wrap:wrap}
+  .url-row input[type=text]{
+    flex:1 1 220px;background:var(--card2);color:var(--text);
+    border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:.95rem;
+  }
+  .url-row input[type=text]:focus{outline:none;border-color:var(--accent)}
+  #corsNotice{
+    display:none;margin-top:12px;padding:12px;border-radius:10px;
+    background:#3b2a12;border:1px solid #f59e0b;color:#fde68a;font-size:.88rem;
+  }
+
+  /* Páginas */
+  .page-card{
+    background:var(--card);border:1px solid var(--border);border-radius:14px;
+    margin-bottom:18px;overflow:hidden;scroll-margin-top:12px;
+  }
+  .page-card.active-page{border-color:var(--accent);box-shadow:0 0 0 2px rgba(56,189,248,.25)}
+  .page-head{
+    display:flex;justify-content:space-between;align-items:center;gap:8px;
+    padding:10px 14px;background:var(--card2);border-bottom:1px solid var(--border);
+  }
+  .page-head .title{font-weight:700;font-size:.95rem}
+  .page-head .name{display:block;font-weight:400;color:var(--muted);font-size:.74rem;word-break:break-all}
+  .badge{
+    font-size:.72rem;padding:3px 9px;border-radius:999px;background:var(--bg);
+    border:1px solid var(--border);color:var(--muted);white-space:nowrap;
+  }
+  .badge.work{color:var(--accent);border-color:var(--accent)}
+  .badge.ok{color:var(--green);border-color:var(--green)}
+  .page-img{background:#000;text-align:center}
+  .page-img img{max-width:100%;height:auto;display:block;margin:0 auto}
+  .page-body{padding:12px 14px}
+  .bubble{
+    display:flex;gap:8px;align-items:flex-start;
+    background:var(--card2);border:1px solid var(--border);
+    border-radius:10px;padding:8px;margin-bottom:8px;
+    transition:border-color .2s,background .2s;
+  }
+  .bubble.active{border-color:var(--accent);background:#0c2a3d}
+  .bubble.empty{opacity:.55}
+  .bubble .num{
+    flex:0 0 auto;min-width:28px;height:28px;border-radius:8px;
+    background:var(--green);color:#052e16;font-weight:700;font-size:.8rem;
+    display:flex;align-items:center;justify-content:center;margin-top:2px;padding:0 4px;
+  }
+  .bubble .num.manual{background:var(--accent);color:#0b1120}
+  .bubble textarea{
+    flex:1 1 auto;min-height:40px;resize:vertical;
+    background:var(--bg);color:var(--text);border:1px solid var(--border);
+    border-radius:8px;padding:8px;font-family:inherit;font-size:.95rem;line-height:1.4;
+  }
+  .bubble textarea:focus{outline:none;border-color:var(--accent)}
+  .bubble .del{
+    flex:0 0 auto;background:transparent;border:1px solid var(--border);
+    color:var(--danger);border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:1rem;
+  }
+  .bubble .del:hover{border-color:var(--danger)}
+  .add-bubble{margin-top:4px}
+  .empty-msg{color:var(--muted);text-align:center;padding:24px 10px;font-size:.92rem}
+
+  /* Player fixo */
+  #player{
+    position:fixed;left:0;right:0;bottom:0;z-index:50;
+    background:var(--card);border-top:1px solid var(--border);
+    padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    box-shadow:0 -6px 20px rgba(0,0,0,.45);
+  }
+  #player .inner{max-width:900px;margin:0 auto}
+  #player .controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  #player .controls .btn{padding:10px 4px;font-size:.85rem}
+  #player .speed{display:flex;align-items:center;gap:10px;margin-top:8px}
+  #player .speed label{font-size:.82rem;color:var(--muted);white-space:nowrap}
+  #player .speed input[type=range]{flex:1;accent-color:#38bdf8}
+  #player .speed b{min-width:42px;text-align:right;color:var(--accent);font-size:.9rem}
+  #player .speed select{
+    flex:1;min-width:0;background:var(--card2);color:var(--text);
+    border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:.82rem;
+  }
+  #voiceInfo,#nowReading{font-size:.74rem;color:var(--muted);margin-top:6px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #nowReading{color:var(--accent)}
+  #nowText{
+    display:none;margin-top:8px;padding:6px 10px;max-height:54px;overflow-y:auto;
+    background:var(--card2);border:1px solid var(--border);border-radius:10px;
+    font-size:1rem;line-height:1.4;
+  }
+  #nowText mark{background:var(--accent);color:#0b1120;border-radius:3px;padding:0 2px}
+  #posWrap{display:none;height:6px;margin-top:8px;background:var(--card2);border:1px solid var(--border);border-radius:999px;overflow:hidden}
+  #posBar{height:100%;width:0;background:var(--accent);transition:width .3s}
+  .img-inner{position:relative;display:inline-block;max-width:100%;line-height:0}
+  .read-mark{
+    position:absolute;border:3px solid var(--accent);background:rgba(56,189,248,.22);
+    border-radius:6px;pointer-events:none;box-shadow:0 0 0 2px rgba(11,17,32,.6);
+  }
+  /* Biblioteca */
+  .lib-filters{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  .lib-filters select,#libChapter{
+    flex:1 1 150px;min-width:0;background:var(--card2);color:var(--text);
+    border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:.9rem;
+  }
+  #libChapter{width:100%;margin-top:12px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .chip{
+    background:var(--card2);color:var(--accent);border:1px solid var(--border);
+    border-radius:999px;padding:6px 12px;font-size:.82rem;cursor:pointer;font-family:inherit;
+  }
+  .chip:hover{border-color:var(--accent)}
+  #libStatus{display:none;margin-top:12px;padding:10px 12px;border-radius:10px;
+    background:var(--card2);border:1px solid var(--border);font-size:.88rem;color:var(--muted)}
+  #libStatus.err{background:#3b1d1d;border-color:#f87171;color:#fecaca}
+  .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin-top:12px}
+  .lib-card{
+    background:var(--card2);border:1px solid var(--border);border-radius:10px;
+    overflow:hidden;cursor:pointer;text-align:left;padding:0;color:var(--text);font-family:inherit;
+  }
+  .lib-card:hover,.lib-card.sel{border-color:var(--accent)}
+  .lib-card img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block;background:#000}
+  .lib-card .t{padding:6px 7px 2px;font-size:.78rem;line-height:1.25;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .lib-card .k{padding:0 7px 7px;font-size:.68rem;color:var(--accent)}
+  #libDetail{display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+  .lib-head{display:flex;gap:12px;align-items:flex-start}
+  .lib-head img{width:70px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:#000;flex:0 0 auto}
+  .lib-info b{display:block;font-size:1rem}
+  .lib-info span{font-size:.8rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <h1>📖 Murim Reader AI — Versão 1.v.9</h1>
+    <p>Leitor de manhwa com OCR em balões brancos e leitura em voz alta</p>
+  </header>
+
+  <!-- SEÇÃO 1 -->
+  <section class="card" id="section1">
+    <h2><span class="n">1</span>Carregar páginas do manhwa</h2>
+
+    <div class="uploads">
+      <div class="upload">
+        <span class="ico">🖼️</span>
+        <strong>Escolher arquivos</strong>
+        <small>Imagens, PDF, ZIP ou CBZ</small>
+        <input type="file" id="fileInput" multiple accept="image/*,.pdf,.zip,.cbz">
+      </div>
+      <div class="upload">
+        <span class="ico">📁</span>
+        <strong>Escolher pasta</strong>
+        <small>Todas as páginas da pasta, em ordem numérica</small>
+        <input type="file" id="folderInput" webkitdirectory directory multiple>
+      </div>
+    </div>
+
+    <div class="row">
+      <button class="btn danger" id="clearBtn" type="button">🗑️ Limpar tudo</button>
+      <button class="btn" id="reapplyBtn" type="button">🔄 Reaplicar filtro</button>
+    </div>
+
+    <div id="selectedGalleryWrap">
+      <h3>Páginas carregadas (toque para ir até a página)</h3>
+      <div id="selectedGallery"></div>
+    </div>
+
+    <div class="switches">
+      <label class="switch">
+        <input type="checkbox" id="bubbleOnlyToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Ler SOMENTE nuvens e quadrados brancos</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="strictFilterToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Filtro inteligente (remover palavras inúteis e códigos)</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="showPreviewToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Mostrar imagem completa da página</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="markBubblesToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Destacar nuvens e quadrados brancos na imagem</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="autoReadToggle" checked>
+        <span class="track"></span>
+        <span class="lbl">Ler automaticamente assim que as palavras forem reconhecidas</span>
+      </label>
+    </div>
+
+    <div class="counters">
+      <div class="counter"><b id="cPages">0</b><span>Páginas</span></div>
+      <div class="counter"><b id="cBubbles">0</b><span>Balões</span></div>
+      <div class="counter"><b id="cWords">0</b><span>Palavras</span></div>
+      <div class="counter"><b id="cUseless">0</b><span>Inúteis</span></div>
+    </div>
+
+    <div id="progressWrap">
+      <div class="bar"><div id="progressBar"></div></div>
+      <div class="progress-info">
+        <span id="progressText">Aguardando…</span>
+        <span id="progressPct">0%</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- BIBLIOTECA: buscar manhwa/manhua e ler automaticamente -->
+  <section class="card" id="sectionLib">
+    <h2><span class="n">★</span>Biblioteca de manhwas e manhuas</h2>
+    <div class="url-row">
+      <input type="text" id="libTerm" placeholder="Buscar título (ex.: murim, martial…)" autocomplete="off">
+      <button class="btn primary" id="libSearchBtn" type="button">Buscar</button>
+    </div>
+    <div class="lib-filters">
+      <select id="libOrigin">
+        <option value="all">Manhwa e manhua</option>
+        <option value="ko">Só manhwa (coreano)</option>
+        <option value="zh">Só manhua (chinês)</option>
+      </select>
+      <select id="libLang">
+        <option value="pt-br">Capítulos em português</option>
+        <option value="en">Capítulos em inglês</option>
+      </select>
+    </div>
+    <div class="chips">
+      <button class="chip" type="button" data-q="murim">Murim</button>
+      <button class="chip" type="button" data-q="martial">Artes marciais</button>
+      <button class="chip" type="button" data-q="cultivation">Cultivo</button>
+      <button class="chip" type="button" data-q="sword">Espadachim</button>
+      <button class="chip" type="button" data-q="sect">Seita</button>
+    </div>
+    <div id="libStatus"></div>
+    <div id="libResults" class="lib-grid"></div>
+
+    <div id="libDetail">
+      <div class="lib-head">
+        <img id="libCover" alt="Capa">
+        <div class="lib-info">
+          <b id="libTitle"></b>
+          <span id="libMeta"></span>
+        </div>
+      </div>
+      <select id="libChapter"></select>
+      <div class="row">
+        <button class="btn" id="libPrev" type="button">◀ Anterior</button>
+        <button class="btn primary" id="libRead" type="button">▶ Ler capítulo</button>
+        <button class="btn" id="libNext" type="button">Próximo ▶</button>
+      </div>
+      <div class="switches">
+        <label class="switch">
+          <input type="checkbox" id="libAutoNext" checked>
+          <span class="track"></span>
+          <span class="lbl">Ir para o próximo capítulo automaticamente ao terminar</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="libSaver" checked>
+          <span class="track"></span>
+          <span class="lbl">Economizar dados (imagens mais leves)</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- SEÇÃO 2 -->
+  <section class="card" id="section2">
+    <h2><span class="n">2</span>Importar imagem por URL</h2>
+    <div class="url-row">
+      <input type="text" id="urlInput" placeholder="https://site.com/pagina-01.jpg" inputmode="url" autocomplete="off">
+      <button class="btn primary" id="urlBtn" type="button">Carregar</button>
+    </div>
+    <div id="corsNotice"></div>
+  </section>
+
+  <!-- SEÇÃO 3 -->
+  <section class="card" id="section3" style="padding-bottom:6px">
+    <h2><span class="n">3</span>Páginas, balões detectados e textos</h2>
+    <div id="pagesList">
+      <div class="empty-msg" id="emptyMsg">Nenhuma página carregada ainda.</div>
+    </div>
+  </section>
+
+</div>
+
+<!-- PLAYER FIXO -->
+<div id="player">
+  <div class="inner">
+    <div class="controls">
+      <button class="btn primary" id="playBtn" type="button">▶ Ler</button>
+      <button class="btn" id="pauseBtn" type="button">⏸ Pausar</button>
+      <button class="btn" id="resumeBtn" type="button">⏯ Cont.</button>
+      <button class="btn danger" id="stopBtn" type="button">⏹ Parar</button>
+    </div>
+    <div class="speed">
+      <label for="rateRange">Velocidade</label>
+      <input type="range" id="rateRange" min="0.6" max="2.0" step="0.1" value="1.0">
+      <b id="rateLabel">1.0x</b>
+    </div>
+    <div class="speed">
+      <label for="voiceSelect">Voz</label>
+      <select id="voiceSelect"></select>
+    </div>
+    <div id="voiceInfo">Voz: carregando…</div>
+    <div id="nowReading"></div>
+    <div id="nowText"></div>
+    <div id="posWrap"><div id="posBar"></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+/* ============================================================
+   UTILIDADES
+============================================================ */
+const $ = id => document.getElementById(id);
+const naturalCompare = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
+const state = {
+  pages: [],
+  queue: [],
+  running: false,
+  session: 0,
+  nextId: 1,
+  totalJobs: 0,
+  doneJobs: 0,
+  workerPromise: null,
+  loading: false
+};
+
+function setProgress(pct, text){
+  $('progressWrap').style.display = 'block';
+  pct = Math.max(0, Math.min(100, pct));
+  $('progressBar').style.width = pct + '%';
+  $('progressPct').textContent = Math.round(pct) + '%';
+  if (text) $('progressText').textContent = text;
+}
+
+function mimeFromName(name){
+  const e = (name.split('.').pop() || '').toLowerCase();
+  return ({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',avif:'image/avif'})[e] || 'image/jpeg';
+}
+
+function loadImage(url){
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('Falha ao carregar imagem'));
+    img.src = url;
+  });
+}
+
+function imageToCanvas(img){
+  let w = img.naturalWidth, h = img.naturalHeight;
+  let s = 1;
+  if (w > 1800) s = 1800 / w;
+  if (h * s > 14000) s = 14000 / h;
+  if (w * s * h * s > 20e6) s = Math.sqrt(20e6 / (w * h));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * s));
+  c.height = Math.max(1, Math.round(h * s));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+/* ============================================================
+   OCR (Tesseract)
+============================================================ */
+function getWorker(){
+  if (!state.workerPromise){
+    state.workerPromise = Tesseract.createWorker('por+eng', 1, {
+      logger: m => {
+        if (m && m.status && /loading|initializ/i.test(m.status)){
+          const p = typeof m.progress === 'number' ? ' ' + Math.round(m.progress * 100) + '%' : '';
+          $('progressText').textContent = 'Preparando OCR: ' + m.status + p;
+        }
+      }
+    });
+  }
+  return state.workerPromise;
+}
+
+/* ============================================================
+   DETECÇÃO DE BALÕES BRANCOS
+============================================================ */
+/* Detecta balões pelo TEXTO: acha letras escuras sobre fundo claro, junta em
+   linhas e blocos. Funciona para balão oval, estrelado, explosão, caixa de
+   narração e pergaminho. Cenário, nuvens, pássaros e objetos não viram balão. */
+function detectWhiteBubbles(fullCanvas){
+  const scale = Math.min(1, 720 / fullCanvas.width);
+  const W = Math.max(1, Math.round(fullCanvas.width * scale));
+  const H = Math.max(1, Math.round(fullCanvas.height * scale));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(fullCanvas, 0, 0, W, H);
+  const data = ctx.getImageData(0, 0, W, H).data;
+  const N = W * H;
+
+  // pixels de letra (escuros) + soma integral dos pixels claros (para medir o entorno)
+  const dark = new Uint8Array(N);
+  const SW = W + 1;
+  const integ = new Int32Array(SW * (H + 1));
+  for (let y = 0; y < H; y++){
+    let rowSum = 0;
+    for (let x = 0; x < W; x++){
+      const p = y * W + x, i = p * 4;
+      const g = data[i] * 0.299 + data[i+1] * 0.587 + data[i+2] * 0.114;
+      if (g < 150) dark[p] = 1;
+      if (g >= 200) rowSum++;
+      integ[(y + 1) * SW + (x + 1)] = integ[y * SW + (x + 1)] + rowSum;
+    }
+  }
+  const lightFrac = (x0, y0, x1, y1) => {
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W - 1, x1); y1 = Math.min(H - 1, y1);
+    if (x1 < x0 || y1 < y0) return 0;
+    const s = integ[(y1 + 1) * SW + (x1 + 1)] - integ[y0 * SW + (x1 + 1)] -
+              integ[(y1 + 1) * SW + x0] + integ[y0 * SW + x0];
+    return s / ((x1 - x0 + 1) * (y1 - y0 + 1));
+  };
+
+  // 1) componentes escuros com tamanho e forma de LETRA, cercados de fundo claro
+  const visited = new Uint8Array(N);
+  const stack = new Int32Array(N);
+  const comps = [];
+  for (let s = 0; s < N; s++){
+    if (!dark[s] || visited[s]) continue;
+    let sp = 0;
+    stack[sp++] = s; visited[s] = 1;
+    let minX = W, minY = H, maxX = 0, maxY = 0, area = 0;
+    while (sp > 0){
+      const p = stack[--sp];
+      const x = p % W, y = (p - x) / W;
+      area++;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      for (let dy = -1; dy <= 1; dy++){
+        const ny = y + dy;
+        if (ny < 0 || ny >= H) continue;
+        for (let dx = -1; dx <= 1; dx++){
+          if (!dx && !dy) continue;
+          const nx = x + dx;
+          if (nx < 0 || nx >= W) continue;
+          const q = ny * W + nx;
+          if (dark[q] && !visited[q]){ visited[q] = 1; stack[sp++] = q; }
+        }
+      }
+    }
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    if (h < 6 || h > 70 || w > 90 || area < 8) continue;
+    if (area / (w * h) < 0.12 || w / h > 4) continue;
+    const pad = Math.max(4, Math.round(h * 0.7));
+    if (lightFrac(minX - pad, minY - pad, maxX + pad, maxY + pad) < 0.45) continue;
+    comps.push({ x: minX, y: minY, w, h, area, cx: minX + w / 2, cy: minY + h / 2 });
+    if (comps.length > 12000) break;
+  }
+  if (comps.length < 3) return [];
+
+  // 2) junta letras vizinhas e alinhadas em LINHAS
+  const n = comps.length;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = a => { while (parent[a] !== a){ parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b; };
+  const CELL = 64, grid = new Map();
+  comps.forEach((k, i) => {
+    const key = Math.floor(k.cx / CELL) + ',' + Math.floor(k.cy / CELL);
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(i);
+  });
+  comps.forEach((a, i) => {
+    const gx = Math.floor(a.cx / CELL), gy = Math.floor(a.cy / CELL);
+    for (let ox = -2; ox <= 2; ox++){
+      for (let oy = -1; oy <= 1; oy++){
+        const arr = grid.get((gx + ox) + ',' + (gy + oy));
+        if (!arr) continue;
+        for (const j of arr){
+          if (j <= i) continue;
+          const b = comps[j];
+          const mh = Math.max(a.h, b.h);
+          if (Math.abs(a.cy - b.cy) > 0.55 * mh) continue;
+          const ratio = a.h / b.h;
+          if (ratio < 0.4 || ratio > 2.5) continue;
+          const gap = Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w);
+          if (gap > 1.5 * mh) continue;
+          union(i, j);
+        }
+      }
+    }
+  });
+  const lineMap = new Map();
+  comps.forEach((k, i) => {
+    const r = find(i);
+    if (!lineMap.has(r)) lineMap.set(r, []);
+    lineMap.get(r).push(k);
+  });
+  let lines = [];
+  lineMap.forEach(arr => {
+    if (arr.length < 2) return;
+    // letras de uma linha têm altura parecida e ficam alinhadas na mesma linha de base
+    const hsArr = arr.map(k => k.h).sort((a, b) => a - b);
+    const med = hsArr[hsArr.length >> 1];
+    const sim = arr.filter(k => k.h >= med * 0.55 && k.h <= med * 1.7).length / arr.length;
+    if (sim < 0.7) return;
+    const meanCy = arr.reduce((s, k) => s + k.cy, 0) / arr.length;
+    const sdCy = Math.sqrt(arr.reduce((s, k) => s + (k.cy - meanCy) * (k.cy - meanCy), 0) / arr.length);
+    if (sdCy > 0.3 * med) return;
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, hs = 0, ink = 0;
+    arr.forEach(k => {
+      x0 = Math.min(x0, k.x); y0 = Math.min(y0, k.y);
+      x1 = Math.max(x1, k.x + k.w); y1 = Math.max(y1, k.y + k.h); hs += k.h; ink += k.area;
+    });
+    lines.push({ x0, y0, x1, y1, h: hs / arr.length, n: arr.length, ink });
+  });
+  lines.sort((a, b) => b.n - a.n);
+  lines = lines.slice(0, 800);
+
+  // 3) junta linhas próximas e sobrepostas em BLOCOS de texto (um balão)
+  const L = lines.length;
+  const lp = new Int32Array(L);
+  for (let i = 0; i < L; i++) lp[i] = i;
+  const lfind = a => { while (lp[a] !== a){ lp[a] = lp[lp[a]]; a = lp[a]; } return a; };
+  for (let i = 0; i < L; i++){
+    for (let j = i + 1; j < L; j++){
+      const A = lines[i], B = lines[j];
+      const overlapX = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0);
+      const minW = Math.min(A.x1 - A.x0, B.x1 - B.x0);
+      if (overlapX < 0.25 * minW) continue;
+      const vgap = Math.max(A.y0, B.y0) - Math.min(A.y1, B.y1);
+      if (vgap > 1.1 * Math.max(A.h, B.h)) continue;
+      const hr = A.h / B.h;
+      if (hr < 0.55 || hr > 1.8) continue;
+      const a = lfind(i), b = lfind(j);
+      if (a !== b) lp[a] = b;
+    }
+  }
+  const blockMap = new Map();
+  lines.forEach((ln, i) => {
+    const r = lfind(i);
+    if (!blockMap.has(r)) blockMap.set(r, []);
+    blockMap.get(r).push(ln);
+  });
+
+  let boxes = [];
+  blockMap.forEach(arr => {
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, total = 0, hs = 0, ink = 0, maxLine = 0;
+    arr.forEach(l => {
+      x0 = Math.min(x0, l.x0); y0 = Math.min(y0, l.y0);
+      x1 = Math.max(x1, l.x1); y1 = Math.max(y1, l.y1);
+      total += l.n; hs += l.h * l.n; ink += l.ink; maxLine = Math.max(maxLine, l.n);
+    });
+    const avgH = hs / total;
+    if (total < 3 || maxLine < 3 || (x1 - x0) < 14) return;
+    // texto tem "tinta" compacta; riscos e pássaros espalhados têm densidade baixíssima
+    const dens = ink / Math.max(1, (x1 - x0) * (y1 - y0));
+    if (dens < 0.05 || dens > 0.6) return;
+    const pad = Math.round(avgH * 0.8) + 3;
+    // o texto precisa estar sobre fundo claro (balão), não sobre arte escura
+    if (lightFrac(x0 - pad, y0 - pad, x1 + pad, y1 + pad) < 0.45) return;
+    boxes.push({ x0: Math.max(0, x0 - pad), y0: Math.max(0, y0 - pad),
+                 x1: Math.min(W, x1 + pad), y1: Math.min(H, y1 + pad) });
+  });
+
+  // remove caixas contidas em outras
+  boxes = boxes.filter((a, i) => !boxes.some((b, j) =>
+    j !== i && a.x0 >= b.x0 - 2 && a.y0 >= b.y0 - 2 && a.x1 <= b.x1 + 2 && a.y1 <= b.y1 + 2 &&
+    ((b.x1 - b.x0) * (b.y1 - b.y0) > (a.x1 - a.x0) * (a.y1 - a.y0) || j < i)));
+
+  // ordem de leitura: de cima para baixo (com tolerância de linha) e da esquerda para a direita
+  boxes.sort((a, b) => a.y0 - b.y0);
+  const rowTol = 40;
+  const rows = [];
+  boxes.forEach(b => {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(b.y0 - last.y) <= rowTol) last.items.push(b);
+    else rows.push({ y: b.y0, items: [b] });
+  });
+  const ordered = [];
+  rows.forEach(r => { r.items.sort((a, b) => a.x0 - b.x0); r.items.forEach(b => ordered.push(b)); });
+
+  // volta para o tamanho original
+  const inv = fullCanvas.width / W;
+  return ordered.map(b => {
+    const x = Math.max(0, Math.floor(b.x0 * inv));
+    const y = Math.max(0, Math.floor(b.y0 * inv));
+    const x2 = Math.min(fullCanvas.width, Math.ceil(b.x1 * inv));
+    const y2 = Math.min(fullCanvas.height, Math.ceil(b.y1 * inv));
+    return { x, y, w: x2 - x, h: y2 - y };
+  });
+}
+
+/* Prévias em JPEG (0.82, largura máx 680) */
+function makePreview(canvas, boxes){
+  const s = Math.min(1, 680 / canvas.width);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(canvas.width * s));
+  c.height = Math.max(1, Math.round(canvas.height * s));
+  const ctx = c.getContext('2d');
+  ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  if (boxes && boxes.length){
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#22c55e';
+    ctx.font = 'bold 16px system-ui, Arial';
+    ctx.textBaseline = 'top';
+    boxes.forEach((b, i) => {
+      const x = b.x * s, y = b.y * s, w = b.w * s, h = b.h * s;
+      ctx.strokeRect(x, y, w, h);
+      const label = String(i + 1);
+      const tw = ctx.measureText(label).width + 10;
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(x, y, tw, 22);
+      ctx.fillStyle = '#052e16';
+      ctx.fillText(label, x + 5, y + 3);
+    });
+  }
+  return c.toDataURL('image/jpeg', 0.82);
+}
+
+/* ============================================================
+   LIMPEZA / FILTRO DE TEXTO
+============================================================ */
+const SHORT_OK = new Set([
+  'a','e','o','é','à',
+  'ao','as','os','um','de','da','do','em','no','na','se','me','te','eu','tu','ou','ir','já','lá','cá','só',
+  'há','vê','vá','vi','ia','pé','dó','nó','ré','sé','fé','ok','oi','ai','ui','ah','eh','oh','uh','hm','né',
+  'vc','tá','tô','pô','ei','ó','ué','és','vou','of','to','in','it','is','at','on','be','by','he','we','my',
+  'so','go','if','up','us','or','an','am','hã','ha','ho','ih'
+]);
+const INTERJ = new Set(['hmm','hmmm','shh','shhh','psst','pff','pfff','grr','grrr','tsc','brr','nhm','mmm','hm','hmpf','hmph','tsk','argh','grrr','zzz','psiu','pst']);
+const SCAN_TERMS = new Set([
+  'scan','scans','scanlator','scanlators','scanlation','mangadex','mangalivre','discord','patreon','facebook',
+  'www','http','https','com','br','net','org','credits','cleaner','typesetter','redraw','proofreader',
+  'translator','translated','raw','raws','tl','pr','rd','qc','ts','cl','tumblr','instagram','twitter','wattpad'
+]);
+const VOWELS = /[aeiouáéíóúâêôãõàü]/i;
+
+function cleanToken(tok){
+  let t = tok.replace(/^[^\p{L}\p{N}¿¡"'“(]+/u, '').replace(/[^\p{L}\p{N}.,!?…:;"'”)]+$/u, '');
+  const core = t.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  return { tok: t, core };
+}
+
+function isCodeToken(raw, core){
+  if (/[@\\\/]/.test(raw)) return true;
+  if (/\.(com|net|org|br|io|me)\b/i.test(raw)) return true;
+  if (/\d/.test(core) && /\p{L}/u.test(core)) return true;
+  if (/^\d{4,}$/.test(core)) return true;
+  return false;
+}
+
+function cleanBubbleText(raw, strict){
+  let removed = 0;
+  let text = String(raw || '')
+    .replace(/[\u0000-\u001f]+/g, ' ')
+    .replace(/[|_~^`\\{}<>\[\]=*#]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return { text: '', removed: 0 };
+
+  const tokens = text.split(' ');
+  const kept = [];
+  for (const rawTok of tokens){
+    if (!rawTok) continue;
+    const { tok, core } = cleanToken(rawTok);
+    if (!core){ if (rawTok.length > 0) removed++; continue; }
+    if (!strict){ kept.push(tok); continue; }
+
+    if (isCodeToken(rawTok, core)){ removed++; continue; }
+    if (SCAN_TERMS.has(core)){ removed++; continue; }
+    if (/\p{Ll}\p{Lu}/u.test(tok.replace(/[^\p{L}]/gu, ''))){ removed++; continue; } // ruído tipo "tHe"
+    if (/^\d{1,4}$/.test(core)){ kept.push(tok); continue; } // número da fala (ex.: "130 anos atrás")
+    const letters = (core.match(/\p{L}/gu) || []).length;
+    if (letters / core.length < 0.7 && core.length >= 2){ removed++; continue; }
+
+    if (/^\d{1,3}$/.test(core)){ kept.push(tok); continue; } // números curtos fazem parte da fala
+    if (core.length === 1){
+      if (SHORT_OK.has(core) || (readLangPrefix === 'en' && ENG_SHORT.has(core))) kept.push(tok); else removed++;
+      continue;
+    }
+    if (core.length === 2){
+      if (SHORT_OK.has(core) || (readLangPrefix === 'en' && ENG_SHORT.has(core))) kept.push(tok); else removed++;
+      continue;
+    }
+    if (!VOWELS.test(core) && !INTERJ.has(core)){ removed++; continue; }
+    kept.push(tok);
+  }
+
+  let out = kept.join(' ').trim();
+  const totalLetters = (out.match(/\p{L}/gu) || []).length;
+  if (strict && totalLetters < 2){
+    removed += kept.length;
+    out = '';
+  }
+  return { text: out, removed };
+}
+
+function applyFilter(page){
+  const strict = $('strictFilterToggle').checked;
+  page.bubbles.forEach(b => {
+    if (b.edited || b.manual) return;
+    const r = cleanBubbleText(b.raw, strict);
+    b.text = r.text;
+    b.removed = r.removed;
+  });
+}
+
+/* ============================================================
+   CONTADORES
+============================================================ */
+function updateCounters(){
+  let bubbles = 0, words = 0, useless = 0;
+  state.pages.forEach(p => p.bubbles.forEach(b => {
+    const t = (b.text || '').trim();
+    if (t){
+      bubbles++;
+      words += t.split(/\s+/).filter(w => /\p{L}/u.test(w)).length;
+    }
+    useless += b.removed || 0;
+  }));
+  $('cPages').textContent = state.pages.length;
+  $('cBubbles').textContent = bubbles;
+  $('cWords').textContent = words;
+  $('cUseless').textContent = useless;
+}
+
+/* ============================================================
+   RENDERIZAÇÃO DAS PÁGINAS
+============================================================ */
+function currentImageUrl(page){
+  if (!page.originalImageUrl) return page.url;
+  if ($('markBubblesToggle').checked && page.markedImageUrl) return page.markedImageUrl;
+  return page.originalImageUrl;
+}
+
+function autoGrow(ta){
+  ta.style.height = 'auto';
+  ta.style.height = Math.max(40, ta.scrollHeight + 2) + 'px';
+}
+
+function createPageCard(page, index){
+  const card = document.createElement('div');
+  card.className = 'page-card';
+  card.id = 'page-' + page.id;
+
+  const head = document.createElement('div');
+  head.className = 'page-head';
+  const left = document.createElement('div');
+  const title = document.createElement('span');
+  title.className = 'title';
+  title.textContent = 'Página ' + (index + 1);
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = page.name;
+  left.appendChild(title); left.appendChild(name);
+  const badge = document.createElement('span');
+  badge.className = 'badge';
+  badge.textContent = 'Na fila';
+  head.appendChild(left); head.appendChild(badge);
+
+  const imgWrap = document.createElement('div');
+  imgWrap.className = 'page-img';
+  const img = document.createElement('img');
+  img.alt = 'Página ' + (index + 1);
+  img.src = page.url;
+  const inner = document.createElement('div');
+  inner.className = 'img-inner';
+  inner.appendChild(img);
+  imgWrap.appendChild(inner);
+  page.elInner = inner;
+  imgWrap.style.display = $('showPreviewToggle').checked ? '' : 'none';
+
+  const body = document.createElement('div');
+  body.className = 'page-body';
+  const list = document.createElement('div');
+  list.className = 'bubble-list';
+  const add = document.createElement('button');
+  add.className = 'btn add-bubble';
+  add.type = 'button';
+  add.textContent = '+ Fala';
+  add.addEventListener('click', () => addManualBubble(page));
+  body.appendChild(list);
+  body.appendChild(add);
+
+  card.appendChild(head);
+  card.appendChild(imgWrap);
+  card.appendChild(body);
+
+  page.el = card;
+  page.elBadge = badge;
+  page.elImg = img;
+  page.elImgWrap = imgWrap;
+  page.elList = list;
+  return card;
+}
+
+function setPageStatus(page, text, cls){
+  if (!page.elBadge) return;
+  page.elBadge.textContent = text;
+  page.elBadge.className = 'badge' + (cls ? ' ' + cls : '');
+}
+
+function refreshPageImage(page){
+  if (page.elImg) page.elImg.src = currentImageUrl(page);
+}
+
+function createBubbleEl(page, b, pendingText){
+  const wrap = document.createElement('div');
+  wrap.className = 'bubble' + (b.text ? '' : ' empty');
+  wrap.dataset.bid = b.id;
+
+  const num = document.createElement('div');
+  num.className = 'num' + (b.n ? '' : ' manual');
+  num.textContent = b.n ? String(b.n) : '+';
+
+  const ta = document.createElement('textarea');
+  ta.value = b.text || '';
+  ta.rows = 1;
+  ta.placeholder = pendingText || '(sem texto)';
+  ta.addEventListener('input', () => {
+    b.text = ta.value;
+    b.edited = true;
+    b.removed = b.removed || 0;
+    wrap.classList.toggle('empty', !ta.value.trim());
+    autoGrow(ta);
+    updateCounters();
+  });
+
+  const del = document.createElement('button');
+  del.className = 'del';
+  del.type = 'button';
+  del.title = 'Excluir fala';
+  del.textContent = '✕';
+  del.addEventListener('click', () => {
+    const i = page.bubbles.indexOf(b);
+    if (i >= 0) page.bubbles.splice(i, 1);
+    renderBubbles(page);
+    updateCounters();
+  });
+
+  wrap.appendChild(num); wrap.appendChild(ta); wrap.appendChild(del);
+  b.el = wrap; b.ta = ta;
+  requestAnimationFrame(() => autoGrow(ta));
+  return wrap;
+}
+
+function renderBubbles(page, pendingText){
