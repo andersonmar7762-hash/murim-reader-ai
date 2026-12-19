@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1120">
-<title>Murim Reader AI — Versão 1.v.9</title>
+<title>Murim Reader AI — Versão 1.v.12</title>
 
 <!-- Bibliotecas externas via CDN -->
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -275,7 +275,7 @@
 <div class="container">
 
   <header>
-    <h1>📖 Murim Reader AI — Versão 1.v.9</h1>
+    <h1>📖 Murim Reader AI — Versão 1.v.10</h1>
     <p>Leitor de manhwa com OCR em balões brancos e leitura em voz alta</p>
   </header>
 
@@ -354,9 +354,9 @@
 
   <!-- BIBLIOTECA: buscar manhwa/manhua e ler automaticamente -->
   <section class="card" id="sectionLib">
-    <h2><span class="n">★</span>Biblioteca de manhwas e manhuas</h2>
+    <h2><span class="n">★</span>Biblioteca de manhwas e manhuas · MangaDex</h2>
     <div class="url-row">
-      <input type="text" id="libTerm" placeholder="Buscar título (ex.: murim, martial…)" autocomplete="off">
+      <input type="text" id="libTerm" placeholder="Digite o nome do mangá (ex.: Solo Leveling)" autocomplete="off">
       <button class="btn primary" id="libSearchBtn" type="button">Buscar</button>
     </div>
     <div class="lib-filters">
@@ -370,13 +370,7 @@
         <option value="en">Capítulos em inglês</option>
       </select>
     </div>
-    <div class="chips">
-      <button class="chip" type="button" data-q="murim">Murim</button>
-      <button class="chip" type="button" data-q="martial">Artes marciais</button>
-      <button class="chip" type="button" data-q="cultivation">Cultivo</button>
-      <button class="chip" type="button" data-q="sword">Espadachim</button>
-      <button class="chip" type="button" data-q="sect">Seita</button>
-    </div>
+    <p class="hint">Pesquise pelo nome verdadeiro do mangá. Escolha um resultado para ver os episódios disponíveis no idioma selecionado.</p>
     <div id="libStatus"></div>
     <div id="libResults" class="lib-grid"></div>
 
@@ -388,7 +382,7 @@
           <span id="libMeta"></span>
         </div>
       </div>
-      <select id="libChapter"></select>
+      <label for="libChapter" class="hint" style="display:block;margin-top:12px">Episódios / capítulos disponíveis</label><select id="libChapter"><option value="">Pesquise e escolha um título primeiro</option></select>
       <div class="row">
         <button class="btn" id="libPrev" type="button">◀ Anterior</button>
         <button class="btn primary" id="libRead" type="button">▶ Ler capítulo</button>
@@ -998,3 +992,939 @@ function createBubbleEl(page, b, pendingText){
 }
 
 function renderBubbles(page, pendingText){
+  if (!page.elList) return;
+  page.elList.innerHTML = '';
+  page.bubbles.forEach(b => page.elList.appendChild(createBubbleEl(page, b, pendingText)));
+}
+
+function addManualBubble(page){
+  const b = { id: 'b' + (state.nextId++), raw: '', text: '', edited: true, manual: true, removed: 0, n: 0 };
+  page.bubbles.push(b);
+  const el = createBubbleEl(page, b);
+  page.elList.appendChild(el);
+  b.ta.focus();
+  updateCounters();
+}
+
+function addThumb(page, index){
+  const g = $('selectedGallery');
+  const t = document.createElement('div');
+  t.className = 'thumb';
+  const img = document.createElement('img');
+  img.loading = 'lazy';
+  img.src = page.url;
+  img.alt = 'Miniatura ' + (index + 1);
+  const lab = document.createElement('span');
+  lab.textContent = String(index + 1);
+  t.appendChild(img); t.appendChild(lab);
+  t.addEventListener('click', () => {
+    if (page.el) page.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  g.appendChild(t);
+  $('selectedGalleryWrap').style.display = 'block';
+}
+
+/* ============================================================
+   ADICIONAR PÁGINAS / FILA
+============================================================ */
+function addSources(sources){
+  sources.forEach(src => {
+    const page = {
+      id: 'p' + (state.nextId++),
+      name: src.name,
+      blob: src.blob,
+      url: URL.createObjectURL(src.blob),
+      originalImageUrl: null,
+      markedImageUrl: null,
+      bubbles: [],
+      mode: null,
+      status: 'Na fila',
+      el: null
+    };
+    state.pages.push(page);
+    const index = state.pages.length - 1;
+    const em = $('emptyMsg'); if (em) em.remove();
+    $('pagesList').appendChild(createPageCard(page, index));
+    addThumb(page, index);
+    enqueue(page);
+  });
+  updateCounters();
+}
+
+function enqueue(page){
+  state.totalJobs++;
+  state.queue.push(page);
+  setPageStatus(page, 'Na fila');
+}
+
+async function runQueue(){
+  if (state.running) return;
+  state.running = true;
+  const session = state.session;
+  try{
+    while (state.queue.length){
+      if (session !== state.session) break;
+      const page = state.queue.shift();
+      try{
+        await processPage(page, session);
+      }catch(err){
+        console.error(err);
+        if (session === state.session) setPageStatus(page, 'Erro', '');
+      }
+      if (session !== state.session) break;
+      state.doneJobs++;
+    }
+    if (session === state.session && !state.queue.length){
+      setProgress(100, 'Concluído ✔');
+      state.totalJobs = 0; state.doneJobs = 0;
+    }
+  } finally {
+    state.running = false;
+    if (state.queue.length) setTimeout(runQueue, 0);
+  }
+}
+
+function overallProgress(frac, label){
+  const total = Math.max(1, state.totalJobs);
+  setProgress(((state.doneJobs + frac) / total) * 100, label);
+}
+
+function cropForOcr(canvas, box){
+  const pad = 8, margin = 12;
+  const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
+  const w = Math.min(canvas.width - x, box.w + pad * 2);
+  const h = Math.min(canvas.height - y, box.h + pad * 2);
+  let s = 1;
+  if (w < 400) s = Math.min(3, 400 / w);
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * s) + margin * 2;
+  c.height = Math.round(h * s) + margin * 2;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(canvas, x, y, w, h, margin, margin, Math.round(w * s), Math.round(h * s));
+  return c;
+}
+
+/* Pega só PALAVRAS que o OCR reconheceu com confiança e que tenham LETRAS.
+   Objetos e desenhos viram lixo de baixa confiança e são descartados. */
+function collectWords(data){
+  if (!data) return [];
+  const out = [];
+  let li = 0;
+  (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(p =>
+    (p.lines || []).forEach(l => {
+      (l.words || []).forEach(w => out.push({ text: w.text, confidence: w.confidence, line: li }));
+      li++;
+    })));
+  if (out.length) return out;
+  if (Array.isArray(data.words)){
+    return data.words.map((w, i) => ({ text: w.text, confidence: w.confidence, line: w.line || i }));
+  }
+  return [];
+}
+
+function extractConfidentText(data, info){
+  if (info) info.rejected = 0;
+  const words = collectWords(data);
+  if (!words.length){
+    // biblioteca sem detalhes por palavra: usa o texto, só se for majoritariamente letras
+    const t = (data && data.text) || '';
+    const letters = (t.match(/\p{L}/gu) || []).length;
+    const visible = t.replace(/\s/g, '').length;
+    return visible && letters / visible >= 0.75 ? t : '';
+  }
+  const kept = [];   // palavras com letras aprovadas
+  const nums = [];   // números seguros (ex.: "130 anos atrás"), só entram junto de palavras
+  let confSum = 0, considered = 0;
+  words.forEach((w, idx) => {
+    const t = String(w.text || '').trim();
+    if (!t) return;
+    considered++;
+    const core = t.replace(/[^\p{L}\p{N}]/gu, '');
+    const letters = (core.match(/\p{L}/gu) || []).length;
+    const conf = typeof w.confidence === 'number' ? w.confidence : 0;
+    if (!letters){
+      if (/^\d{1,4}$/.test(core) && conf >= 85) nums.push({ idx, t, line: w.line });
+      return;                                     // símbolos e lixo não contam
+    }
+    if (letters / core.length < 0.8) return;      // mistura estranha de letras e números
+    const minConf = letters <= 2 ? 75 : 60;
+    if (conf < minConf) return;
+    kept.push({ idx, t, line: w.line });
+    confSum += conf;
+  });
+  if (info) info.rejected = Math.max(0, considered - kept.length - nums.length);
+  if (!kept.length) return '';
+  const avg = confSum / kept.length;
+  const totalLetters = (kept.map(k => k.t).join('').match(/\p{L}/gu) || []).length;
+  if (avg < 62) return '';
+  if (kept.length < 2 && !(totalLetters >= 4 && avg >= 70)) return '';
+  // maioria é lixo => objeto (exceto quando o que sobrou é muito confiável)
+  if (considered >= 4 && kept.length / considered < 0.5 && avg < 80) return '';
+  // devolve na ordem original, incluindo números vizinhos de palavras aprovadas
+  const keptIdx = new Set(kept.map(k => k.idx));
+  // número de 1 dígito só vale entre duas palavras (nas pontas costuma ser ruído do balão)
+  const all = kept.concat(nums.filter(nm => String(nm.t).replace(/\D/g, '').length >= 2
+    ? (keptIdx.has(nm.idx - 1) || keptIdx.has(nm.idx + 1))
+    : (keptIdx.has(nm.idx - 1) && keptIdx.has(nm.idx + 1))));
+  all.sort((a, b) => a.idx - b.idx);
+  // palavras quebradas com hífen no fim da linha ("GERA-" + "ÇÃO") voltam a ser uma só
+  const out = [];
+  for (let k = 0; k < all.length; k++){
+    let t = all[k].t;
+    if (/\p{L}{2,}-$/u.test(t)){
+      const next = all[k + 1];
+      if (next && next.line !== all[k].line && /^\p{L}/u.test(next.t)){
+        t = t.slice(0, -1) + next.t;
+        k++;
+      }
+    }
+    t = t.replace(/-$/, '');
+    if (t) out.push(t);
+  }
+  return out.join(' ');
+}
+
+async function processPage(page, session){
+  const n = state.pages.indexOf(page) + 1;
+  if (n === 0) return; // página removida
+  const bubbleOnly = $('bubbleOnlyToggle').checked;
+  page.mode = bubbleOnly ? 'bubble' : 'full';
+  setPageStatus(page, 'Analisando…', 'work');
+  overallProgress(0, 'Página ' + n + ': detectando balões…');
+
+  const img = await loadImage(page.url);
+  if (session !== state.session) return;
+  const canvas = imageToCanvas(img);
+  page.cw = canvas.width;
+  page.ch = canvas.height;
+
+  // limpa falas detectadas anteriormente (mantém as manuais)
+  page.bubbles = page.bubbles.filter(b => b.manual);
+
+  let boxes;
+  if (bubbleOnly){
+    await new Promise(r => setTimeout(r, 0));
+    boxes = detectWhiteBubbles(canvas);
+    page.originalImageUrl = makePreview(canvas, null);
+    // só marca em verde DEPOIS que o OCR confirmar que há letras
+    page.markedImageUrl = page.originalImageUrl;
+  } else {
+    boxes = [];
+    const sliceH = 1600;
+    for (let y = 0; y < canvas.height; y += sliceH){
+      boxes.push({ x: 0, y, w: canvas.width, h: Math.min(sliceH, canvas.height - y) });
+    }
+    page.originalImageUrl = makePreview(canvas, null);
+    page.markedImageUrl = page.originalImageUrl;
+  }
+  refreshPageImage(page);
+
+  // cria as falas vazias para aparecerem já na tela
+  const detected = boxes.map((box, i) => ({
+    id: 'b' + (state.nextId++), raw: '', text: '', edited: false, manual: false,
+    removed: 0, n: bubbleOnly ? i + 1 : 0, box
+  }));
+  if (!bubbleOnly) detected.forEach((b, i) => { b.n = i + 1; });
+  page.bubbles = detected.concat(page.bubbles);
+  renderBubbles(page, 'Lendo…');
+  updateCounters();
+
+  if (!detected.length){
+    setPageStatus(page, '0 balões', 'ok');
+    renderBubbles(page);
+    return;
+  }
+
+  let worker;
+  try{
+    worker = await getWorker();
+    if (session !== state.session) return;
+    await worker.setParameters({ tessedit_pageseg_mode: bubbleOnly ? '6' : '11' });
+  }catch(err){
+    // sem OCR não dá para confirmar letras: não mostra balões não verificados
+    console.error(err);
+    state.workerPromise = null;
+    if (session !== state.session) return;
+    page.bubbles = page.bubbles.filter(b => b.manual);
+    page.markedImageUrl = page.originalImageUrl;
+    refreshPageImage(page);
+    renderBubbles(page);
+    updateCounters();
+    setPageStatus(page, 'OCR indisponível', '');
+    $('progressText').textContent = '⚠️ Não foi possível iniciar o OCR. Confira a internet e abra o arquivo no Chrome.';
+    return;
+  }
+
+  for (let i = 0; i < detected.length; i++){
+    if (session !== state.session) return;
+    const b = detected[i];
+    setPageStatus(page, 'OCR ' + (i + 1) + '/' + detected.length, 'work');
+    overallProgress(0.1 + 0.9 * (i / detected.length),
+      'Página ' + n + ': lendo texto ' + (i + 1) + '/' + detected.length);
+    const crop = cropForOcr(canvas, b.box);
+    let raw = '';
+    try{
+      const res = await worker.recognize(crop);
+      const info = {};
+      raw = extractConfidentText(res && res.data, info);
+      if (bubbleOnly && info.rejected > 0){
+        // o modo "bloco" às vezes corta o fim do texto: tenta o modo "esparso" e fica com o mais completo
+        await worker.setParameters({ tessedit_pageseg_mode: '11' });
+        const res2 = await worker.recognize(crop);
+        await worker.setParameters({ tessedit_pageseg_mode: '6' });
+        const raw2 = extractConfidentText(res2 && res2.data);
+        const cnt = s => (String(s).match(/\p{L}/gu) || []).length;
+        if (cnt(raw2) >= cnt(raw) + 3) raw = raw2;   // só troca se for claramente mais completo
+      }
+    }catch(e){ console.error(e); }
+    if (session !== state.session) return;
+    b.raw = raw;
+    const r = cleanBubbleText(raw, $('strictFilterToggle').checked);
+    b.text = r.text;
+    b.removed = r.removed;
+    if (b.ta){
+      if (document.activeElement !== b.ta) b.ta.value = b.text;
+      b.ta.placeholder = '(sem texto)';
+      autoGrow(b.ta);
+    }
+    if (b.el) b.el.classList.toggle('empty', !b.text.trim());
+    updateCounters();
+    if (b.text.trim()) maybeAutoStart();
+  }
+  let keepCount = detected.length;
+  if (bubbleOnly){
+    // descarta quadrados brancos em que o OCR não achou palavras
+    const letters = s => (String(s || '').match(/\p{L}/gu) || []).length;
+    const keep = detected.filter(b => letters(b.raw) >= 2);
+    page.bubbles = page.bubbles.filter(b => b.manual || keep.includes(b));
+    keep.forEach((b, i) => { b.n = i + 1; });
+    page.markedImageUrl = makePreview(canvas, keep.map(b => b.box));
+    keepCount = keep.length;
+    refreshPageImage(page);
+    renderBubbles(page);
+    updateCounters();
+  }
+  setPageStatus(page, keepCount + ' balões', 'ok');
+}
+
+/* ============================================================
+   LEITURA DE ARQUIVOS
+============================================================ */
+function isSupported(f){
+  const n = f.name.toLowerCase();
+  return f.type.startsWith('image/') || IMG_EXT.test(n) || /\.(pdf|zip|cbz)$/.test(n);
+}
+
+async function expandPdf(file, out){
+  if (!window.pdfjsLib) throw new Error('pdf.js não carregou');
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  for (let i = 1; i <= pdf.numPages; i++){
+    setProgress(0, 'Lendo PDF ' + file.name + ': página ' + i + '/' + pdf.numPages);
+    const pg = await pdf.getPage(i);
+    const vp1 = pg.getViewport({ scale: 1 });
+    const scale = Math.max(1, Math.min(3, 1400 / vp1.width));
+    const vp = pg.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+    out.push({ blob, name: file.name + ' — pág. ' + i });
+    pg.cleanup();
+  }
+}
+
+async function expandZip(file, out){
+  if (!window.JSZip) throw new Error('JSZip não carregou');
+  const zip = await JSZip.loadAsync(file);
+  const entries = [];
+  zip.forEach((path, entry) => {
+    if (entry.dir) return;
+    if (/__MACOSX|\/\.|^\./.test(path)) return;
+    if (!IMG_EXT.test(path)) return;
+    entries.push({ path, entry });
+  });
+  entries.sort((a, b) => naturalCompare(a.path, b.path));
+  for (let i = 0; i < entries.length; i++){
+    setProgress(0, 'Extraindo ' + file.name + ': ' + (i + 1) + '/' + entries.length);
+    const data = await entries[i].entry.async('arraybuffer');
+    const blob = new Blob([data], { type: mimeFromName(entries[i].path) });
+    out.push({ blob, name: file.name + ' / ' + entries[i].path });
+  }
+}
+
+async function handleFiles(fileList){
+  const files = Array.from(fileList || []).filter(isSupported);
+  if (!files.length){
+    setProgress(0, 'Nenhum arquivo compatível selecionado.');
+    return;
+  }
+  files.sort((a, b) => naturalCompare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
+  const session = state.session;
+  userStopped = false;
+  setProgress(0, 'Lendo arquivos…');
+
+  for (const f of files){
+    if (session !== state.session) return;
+    const out = [];
+    const lower = f.name.toLowerCase();
+    try{
+      if (f.type.startsWith('image/') || IMG_EXT.test(lower)){
+        const blob = f.type.startsWith('image/') ? f : new Blob([f], { type: mimeFromName(lower) });
+        out.push({ blob, name: f.webkitRelativePath || f.name });
+      } else if (lower.endsWith('.pdf')){
+        await expandPdf(f, out);
+      } else if (lower.endsWith('.zip') || lower.endsWith('.cbz')){
+        await expandZip(f, out);
+      }
+    }catch(err){
+      console.error(err);
+      setProgress(0, 'Erro ao ler ' + f.name + ': ' + err.message);
+    }
+    if (session !== state.session) return;
+    if (out.length) addSources(out);
+  }
+  runQueue();
+}
+
+/* ============================================================
+   IMPORTAÇÃO POR URL
+============================================================ */
+function showCors(msg){
+  const n = $('corsNotice');
+  n.style.display = 'block';
+  n.textContent = msg;
+}
+
+async function loadFromUrl(){
+  const url = $('urlInput').value.trim();
+  $('corsNotice').style.display = 'none';
+  if (!url) return;
+  userStopped = false;
+  const btn = $('urlBtn');
+  btn.disabled = true; btn.textContent = 'Carregando…';
+  try{
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.startsWith('image/')){
+      showCors('⚠️ O endereço não retornou uma imagem (content-type: ' + (ct || 'desconhecido') +
+        '). Salve as imagens no aparelho e envie-as pelo seletor de arquivos acima.');
+      return;
+    }
+    const blob = await res.blob();
+    let name = 'imagem-url';
+    try{ name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || name; }catch(e){}
+    addSources([{ blob, name }]);
+    runQueue();
+    $('urlInput').value = '';
+  }catch(err){
+    console.error(err);
+    showCors('⚠️ Não foi possível baixar a imagem (bloqueio de CORS ou erro de rede). ' +
+      'Salve as imagens no seu aparelho e envie-as pelo seletor de arquivos ou de pasta na Seção 1.');
+  }finally{
+    btn.disabled = false; btn.textContent = 'Carregar';
+  }
+}
+
+/* ============================================================
+   LIMPAR / REAPLICAR
+============================================================ */
+function clearAll(){
+  stopSpeech();
+  state.session++;
+  state.queue = [];
+  state.totalJobs = 0; state.doneJobs = 0;
+  state.pages.forEach(p => { if (p.url) URL.revokeObjectURL(p.url); });
+  state.pages = [];
+  $('pagesList').innerHTML = '<div class="empty-msg" id="emptyMsg">Nenhuma página carregada ainda.</div>';
+  $('selectedGallery').innerHTML = '';
+  $('selectedGalleryWrap').style.display = 'none';
+  $('progressWrap').style.display = 'none';
+  $('corsNotice').style.display = 'none';
+  $('fileInput').value = '';
+  $('folderInput').value = '';
+  updateCounters();
+}
+
+function reapplyFilter(){
+  const bo = $('bubbleOnlyToggle').checked;
+  let needsOcr = false;
+  state.pages.forEach(p => {
+    if (p.mode && p.mode !== (bo ? 'bubble' : 'full') && p.blob){
+      if (!state.queue.includes(p)){ enqueue(p); needsOcr = true; }
+    } else {
+      applyFilter(p);
+      renderBubbles(p);
+    }
+  });
+  updateCounters();
+  if (needsOcr) runQueue();
+}
+
+/* ============================================================
+   PLAYER DE VOZ
+============================================================ */
+const synth = window.speechSynthesis;
+let voices = [], voice = null, rate = 1.0;
+let playToken = 0, items = [], currentIdx = -1;
+let playing = false, userStopped = false;
+
+/* Escolha automática de voz FEMININA em português.
+   O navegador não informa o gênero da voz, então usamos nomes conhecidos. */
+const FEMALE_HINTS = /(francisca|thalita|maria|luciana|fernanda|vit[oó]ria|camila|raquel|helena|giovanna|let[ií]cia|yara|brenda|manuela|isabela|female|feminin|afs|google portugu[eê]s|zira|aria|jenny|samantha|libby|sonia|susan|hazel|karen|moira|tessa|joanna|google us english)/i;
+const MALE_HINTS = /(antonio|ant[oô]nio|daniel|felipe|ricardo|jorge|donato|\bmale\b|masculin|david|mark|guy|ryan|james|george|fred)/i;
+let voiceKnownFemale = false;
+let readLangPrefix = 'pt';   // 'pt' ou 'en' (idioma dos capítulos da biblioteca)
+const ENG_SHORT = new Set(['i','im','id','ill','ive']);
+
+function voiceScore(v){
+  const n = (v.name || '') + ' ' + (v.voiceURI || '');
+  let s = 0;
+  const want = readLangPrefix === 'en' ? { main: /^en[-_]US$/i, any: /^en/i } : { main: /^pt[-_]BR$/i, any: /^pt/i };
+  if (want.main.test(v.lang)) s += 10;
+  else if (want.any.test(v.lang)) s += 4;
+  else return -1;
+  if (MALE_HINTS.test(n)) s -= 100;
+  if (FEMALE_HINTS.test(n)) s += 20;
+  if (/natural|neural|online/i.test(n)) s += 8;   // vozes neurais soam bem mais fluidas
+  if (/google/i.test(n)) s += 3;
+  return s;
+}
+
+function pickVoice(){
+  if (!synth) { $('voiceInfo').textContent = 'Voz: síntese de voz indisponível neste navegador'; return; }
+  voices = synth.getVoices();
+  const pt = voices.map(v => ({ v, s: voiceScore(v) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s);
+
+  const sel = $('voiceSelect');
+  sel.innerHTML = '';
+  pt.forEach(x => {
+    const o = document.createElement('option');
+    o.value = x.v.voiceURI || x.v.name;
+    o.textContent = x.v.name + ' (' + x.v.lang + ')';
+    sel.appendChild(o);
+  });
+
+  let saved = null;
+  try{ saved = localStorage.getItem('murimVoice_' + readLangPrefix); }catch(e){}
+  const chosen = (saved && pt.find(x => (x.v.voiceURI || x.v.name) === saved)) || pt[0] || null;
+  voice = chosen ? chosen.v : null;
+  if (chosen) sel.value = chosen.v.voiceURI || chosen.v.name;
+  sel.style.display = pt.length > 1 ? '' : 'none';
+  updateVoiceInfo();
+}
+
+function updateVoiceInfo(){
+  if (!voice){
+    voiceKnownFemale = false;
+    $('voiceInfo').textContent = 'Voz: nenhuma voz em português encontrada — usando a padrão do aparelho';
+    return;
+  }
+  const n = voice.name + ' ' + (voice.voiceURI || '');
+  voiceKnownFemale = FEMALE_HINTS.test(n) && !MALE_HINTS.test(n);
+  $('voiceInfo').textContent = 'Voz ativa: ' + voice.name + ' (' + voice.lang + ')' +
+    (voiceKnownFemale ? ' — feminina' : ' — tom ajustado para soar mais feminino');
+}
+
+$('voiceSelect').addEventListener('change', e => {
+  voice = voices.find(v => (v.voiceURI || v.name) === e.target.value) || voice;
+  try{ localStorage.setItem('murimVoice_' + readLangPrefix, e.target.value); }catch(err){}
+  updateVoiceInfo();
+});
+
+function collectItems(){
+  const list = [];
+  state.pages.forEach(p => p.bubbles.forEach(b => {
+    if ((b.text || '').trim()) list.push({ page: p, bubble: b });
+  }));
+  return list;
+}
+
+function clearHighlight(){
+  document.querySelectorAll('.bubble.active').forEach(e => e.classList.remove('active'));
+  document.querySelectorAll('.page-card.active-page').forEach(e => e.classList.remove('active-page'));
+  document.querySelectorAll('.read-mark').forEach(e => e.remove());
+}
+
+function showReadingText(text, charIndex){
+  const box = $('nowText');
+  box.style.display = 'block';
+  box.textContent = '';
+  if (charIndex == null || charIndex < 0 || charIndex >= text.length){
+    box.textContent = text;
+    return;
+  }
+  let end = text.slice(charIndex).search(/\s/);
+  end = end < 0 ? text.length : charIndex + end;
+  const mk = document.createElement('mark');
+  mk.textContent = text.slice(charIndex, end);
+  box.appendChild(document.createTextNode(text.slice(0, charIndex)));
+  box.appendChild(mk);
+  box.appendChild(document.createTextNode(text.slice(end)));
+  // mantém a palavra atual visível dentro da caixa
+  const top = mk.offsetTop - box.offsetTop;
+  if (top > box.scrollTop + box.clientHeight - 24 || top < box.scrollTop) box.scrollTop = Math.max(0, top - 20);
+}
+
+function highlight(it, idx, total){
+  clearHighlight();
+  const p = it.page, b = it.bubble;
+  if (b.el) b.el.classList.add('active');
+  if (p.el) p.el.classList.add('active-page');
+
+  // faixa azul sobre o balão na imagem da página
+  let target = b.el;
+  const imgVisible = p.elImgWrap && p.elImgWrap.style.display !== 'none';
+  if (imgVisible && b.box && p.cw && p.ch && p.elInner){
+    const mark = document.createElement('div');
+    mark.className = 'read-mark';
+    mark.style.left = (b.box.x / p.cw * 100) + '%';
+    mark.style.top = (b.box.y / p.ch * 100) + '%';
+    mark.style.width = (b.box.w / p.cw * 100) + '%';
+    mark.style.height = (b.box.h / p.ch * 100) + '%';
+    p.elInner.appendChild(mark);
+    target = mark;
+  }
+  // desce a tela até o ponto exato onde a leitura está
+  if (target){
+    const r = target.getBoundingClientRect();
+    const top = window.scrollY + r.top - window.innerHeight * 0.25;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+
+  const pi = state.pages.indexOf(p) + 1;
+  const bi = p.bubbles.indexOf(b) + 1;
+  $('nowReading').textContent = '🔊 Página ' + pi + '/' + state.pages.length +
+    ' · fala ' + bi + ' · ' + (idx + 1) + ' de ' + total + ' no capítulo';
+  $('posWrap').style.display = 'block';
+  $('posBar').style.width = Math.min(100, ((idx + 1) / Math.max(1, total)) * 100) + '%';
+  showReadingText(b.text, null);
+}
+
+/* ---------- Preparação do texto para soar natural ---------- */
+function prepareSpeech(t){
+  let s = String(t || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/\.{2,}|…+/g, '… ')              // reticências viram pausa
+       .replace(/([!?])[!?]+/g, '$1')            // "?!?!" vira um só
+       .replace(/[-–—]{2,}/g, ', ');             // travessões duplos viram pausa
+  // palavras em CAIXA ALTA com vogal são lidas como palavra, não soletradas
+  s = s.replace(/\p{Lu}{2,}/gu, m => /[aeiouáéíóúâêôãõ]/i.test(m) ? m.toLowerCase() : m);
+  s = s.replace(/\s+/g, ' ').trim();
+  if (s && !/[.!?…:;]["'”)]*$/.test(s)) s += '.'; // entonação final e pausa
+  return s;
+}
+
+/* Divide em frases (voz mais natural e evita cortes em falas longas) */
+function splitChunks(s){
+  const parts = s.split(/(?<=[.!?…])\s+/).filter(Boolean);
+  const out = [];
+  let buf = '';
+  parts.forEach(p => {
+    buf = buf ? buf + ' ' + p : p;
+    if (buf.length >= 28){ out.push(buf); buf = ''; }
+  });
+  if (buf){
+    if (out.length && buf.length < 28) out[out.length - 1] += ' ' + buf;
+    else out.push(buf);
+  }
+  // quebra frases enormes sem pontuação em pedaços de ~180 caracteres
+  const final = [];
+  (out.length ? out : [s]).forEach(c => {
+    while (c.length > 200){
+      let cut = c.lastIndexOf(' ', 180);
+      if (cut < 60) cut = 180;
+      final.push(c.slice(0, cut).trim());
+      c = c.slice(cut).trim();
+    }
+    if (c) final.push(c);
+  });
+  return final;
+}
+
+function makeUtterance(text){
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = voice ? voice.lang : (readLangPrefix === 'en' ? 'en-US' : 'pt-BR');
+  if (voice) u.voice = voice;
+  u.rate = rate;
+  u.pitch = voiceKnownFemale ? 1.0 : 1.12;
+  u.volume = 1;
+  return u;
+}
+
+/* Enfileira a fala i. A PRÓXIMA fala é enfileirada assim que esta começa,
+   então não existe intervalo entre uma fala e outra (leitura contínua). */
+function queueItem(i, tok, prefetch){
+  if (tok !== playToken) return false;
+  items = collectItems();
+  if (i >= items.length) return false;
+  const it = items[i];
+  const prepared = prepareSpeech(it.bubble.text);
+  const chunks = splitChunks(prepared);
+  let queuedNext = false;
+
+  const tryNext = () => {
+    if (queuedNext || tok !== playToken) return;
+    const now = collectItems();
+    const k = now.findIndex(x => x.bubble === it.bubble);
+    queuedNext = queueItem(k >= 0 ? k + 1 : i + 1, tok, true);
+  };
+
+  let started = false;
+  let offset = 0;
+  chunks.forEach((chunk, ci) => {
+    const startOffset = offset;
+    offset += chunk.length + 1;
+    const u = makeUtterance(chunk);
+    const isLast = ci === chunks.length - 1;
+
+    u.onstart = () => {
+      if (tok !== playToken) return;
+      started = true;
+      if (ci === 0){
+        const now = collectItems();
+        const k = now.findIndex(x => x.bubble === it.bubble);
+        currentIdx = k >= 0 ? k : i;
+        highlight(it, currentIdx, now.length);
+        showReadingText(prepared, null);
+      }
+      tryNext();
+    };
+    u.onboundary = e => {
+      if (tok !== playToken) return;
+      if (e && (e.name === 'word' || e.name === undefined)) showReadingText(prepared, startOffset + e.charIndex);
+    };
+    const finish = () => {
+      if (tok !== playToken || !isLast) return;
+      if (!queuedNext) waitForMore(it, i + 1, tok);
+    };
+    u.onend = finish;
+    u.onerror = e => {
+      if (tok !== playToken) return;
+      if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+      if (e && e.error === 'not-allowed'){
+        // o Chrome bloqueia áudio sem toque do usuário: pede um toque em ▶ Ler
+        playing = false;
+        playToken++;
+        if (synth) synth.cancel();
+        $('nowReading').textContent = '🔇 O Chrome bloqueou o áudio. Toque em ▶ Ler para liberar a voz.';
+        return;
+      }
+      finish();
+    };
+    synth.speak(u);
+  });
+
+  // vigia: se a voz não começar em alguns segundos, avisa e libera nova tentativa
+  if (!prefetch){
+    setTimeout(() => {
+      if (started || tok !== playToken || (synth && synth.paused)) return;
+      playing = false;
+      playToken++;
+      if (synth) synth.cancel();
+      $('nowReading').textContent = '⚠️ A voz não iniciou. Toque em ▶ Ler ou escolha outra voz na lista.';
+    }, 6000);
+  }
+  return true;
+}
+
+/* Sem fala na fila: espera o OCR trazer mais palavras ou encerra */
+function waitForMore(afterItem, fallbackIdx, tok){
+  if (tok !== playToken) return;
+  const now = collectItems();
+  const k = afterItem ? now.findIndex(x => x.bubble === afterItem.bubble) : -1;
+  const ni = k >= 0 ? k + 1 : fallbackIdx;
+  if (ni < now.length){ queueItem(ni, tok); return; }
+  if (state.running || state.queue.length || state.loading){
+    $('nowReading').textContent = '⏳ Aguardando as próximas palavras…';
+    setTimeout(() => waitForMore(afterItem, fallbackIdx, tok), 500);
+    return;
+  }
+  stopSpeech();
+  if (maybeNextChapter()) return;   // biblioteca: segue para o próximo capítulo
+  $('nowReading').textContent = '✔ Leitura concluída';
+}
+
+function startSpeech(auto){
+  if (!synth){ if (auto !== true) alert('Seu navegador não suporta leitura em voz alta.'); return; }
+  items = collectItems();
+  if (!items.length && !(state.running || state.queue.length)){
+    if (auto !== true) $('nowReading').textContent = 'Nenhum texto para ler ainda.';
+    return;
+  }
+  playToken++;
+  synth.cancel();
+  playing = true;
+  let start = 0;
+  if (auto !== true){
+    // começa pela primeira página visível na tela
+    for (let i = 0; i < items.length; i++){
+      const el = items[i].page.el;
+      if (el && el.getBoundingClientRect().bottom > 80){ start = i; break; }
+    }
+  }
+  const tok = playToken;
+  setTimeout(() => waitForMore(null, start, tok), 60);
+}
+
+function maybeAutoStart(){
+  if (!synth || playing || userStopped) return;
+  if (!$('autoReadToggle').checked) return;
+  if (collectItems().length) startSpeech(true);
+}
+
+function stopSpeech(){
+  playing = false;
+  playToken++;
+  if (synth) synth.cancel();
+  currentIdx = -1;
+  clearHighlight();
+  $('nowReading').textContent = '';
+  $('nowText').style.display = 'none';
+  $('nowText').textContent = '';
+  $('posWrap').style.display = 'none';
+  $('posBar').style.width = '0%';
+}
+
+/* ============================================================
+   BIBLIOTECA (MangaDex): pesquisa, episódios e leitura
+============================================================ */
+const MD_API='https://api.mangadex.org', MD_COVERS='https://uploads.mangadex.org/covers/';
+const reader={manga:null,chapters:[],idx:-1,loadId:0,results:[]};
+async function mdGet(path,params){
+ const u=new URL(MD_API+path);
+ Object.entries(params||{}).forEach(([k,v])=>{if(Array.isArray(v))v.forEach(x=>u.searchParams.append(k,String(x)));else if(v!==undefined&&v!==null&&v!=='')u.searchParams.set(k,String(v));});
+ const r=await fetch(u.toString(),{headers:{Accept:'application/json'}});
+ if(!r.ok)throw new Error(r.status===429?'limite de consultas atingido (429)':'MangaDex respondeu '+r.status);
+ return r.json();
+}
+function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}
+function mdTitle(m){const t=m.attributes?.title||{};return t['pt-br']||t.en||Object.values(t)[0]||'Sem título';}
+function mdAltTitles(m){return (m.attributes?.altTitles||[]).flatMap(x=>Object.values(x||{}));}
+function normalizeMangaTitle(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');}
+function mangaTitleScore(m,q0){const q=normalizeMangaTitle(q0),c=[mdTitle(m),...mdAltTitles(m)].map(normalizeMangaTitle);if(c.includes(q))return 1000;if(c.some(t=>t.startsWith(q)))return 800;if(c.some(t=>t.includes(q)))return 600;const w=q.split(' ').filter(Boolean);return c.reduce((n,t)=>Math.max(n,w.filter(x=>t.includes(x)).length*10),0);}
+function mdCover(m){const r=(m.relationships||[]).find(x=>x.type==='cover_art');return r?.attributes?.fileName?MD_COVERS+m.id+'/'+r.attributes.fileName+'.256.jpg':'';}
+function mdOrigin(m){const l=m.attributes?.originalLanguage||'';return l==='ko'?'Manhwa':(['zh','zh-hk'].includes(l)?'Manhua':'Mangá');}
+function mdLang(){return $('libLang').value==='en'?'en':'pt-br';}
+async function libSearch(term){
+ term=(term||$('libTerm').value).trim();if(!term){libStatus('Digite o nome do mangá para pesquisar.',true);return;}
+ $('libTerm').value=term;$('libResults').innerHTML='';$('libDetail').style.display='none';reader.manga=null;reader.chapters=[];reader.idx=-1;libStatus('Pesquisando títulos no MangaDex…');
+ try{
+  const d=await mdGet('/manga',{title:term,limit:100,offset:0,'order[relevance]':'desc','includes[]':['cover_art']});
+  let rows=d.data||[];const origin=$('libOrigin').value;
+  if(origin==='ko')rows=rows.filter(m=>m.attributes?.originalLanguage==='ko');
+  if(origin==='zh')rows=rows.filter(m=>['zh','zh-hk'].includes(m.attributes?.originalLanguage));
+  rows.sort((a,b)=>mangaTitleScore(b,term)-mangaTitleScore(a,term));reader.results=rows;
+  if(!rows.length){libStatus('Nenhum título encontrado para "'+term+'". Tente outro nome ou altere o filtro de origem.',true);return;}
+  libStatus(rows.length+' título(s) encontrado(s). Toque no mangá para ver os episódios.');renderResults();
+ }catch(e){console.error(e);libStatus('Não foi possível pesquisar no MangaDex ('+e.message+'). Verifique a conexão.',true);}
+}
+function renderResults(){
+ const grid=$('libResults');grid.innerHTML='';
+ reader.results.forEach(m=>{const b=document.createElement('button');b.type='button';b.className='lib-card';b.dataset.id=m.id;const img=document.createElement('img');img.loading='lazy';img.alt=mdTitle(m);if(mdCover(m))img.src=mdCover(m);const t=document.createElement('div');t.className='t';t.textContent=mdTitle(m);const k=document.createElement('div');k.className='k';k.textContent=mdOrigin(m)+(m.attributes?.year?' · '+m.attributes.year:'');b.append(img,t,k);b.addEventListener('click',()=>openManga(m,b));grid.appendChild(b);});
+}
+async function mdChapters(m,lang){
+ const all=[];let offset=0;
+ for(let page=0;page<10;page++){
+  const d=await mdGet('/chapter',{manga:m.id,'translatedLanguage[]':[lang],limit:500,offset,'order[chapter]':'asc','order[volume]':'asc','includes[]':['scanlation_group']});
+  const part=d.data||[];all.push(...part);if(!part.length||all.length>=(d.total||0)||part.length<500)break;offset+=part.length;
+ }
+ const seen=new Set();return all.filter(c=>{const a=c.attributes||{},k=[a.volume||'',a.chapter||'',a.title||'',a.pages||''].join('|');if(seen.has(k))return false;seen.add(k);return true;});
+}
+async function openManga(m,btn){
+ document.querySelectorAll('.lib-card.sel').forEach(e=>e.classList.remove('sel'));if(btn)btn.classList.add('sel');
+ reader.manga=m;reader.chapters=[];reader.idx=-1;$('libDetail').style.display='block';$('libTitle').textContent=mdTitle(m);$('libMeta').textContent=mdOrigin(m)+' · '+(m.attributes?.status||'');$('libCover').src=mdCover(m)||'';$('libChapter').innerHTML='<option value="">Carregando episódios…</option>';libStatus('Carregando episódios no idioma selecionado…');
+ try{
+  const chapters=await mdChapters(m,mdLang());if(reader.manga!==m)return;reader.chapters=chapters;$('libChapter').innerHTML='';
+  if(!chapters.length){$('libChapter').innerHTML='<option value="">Nenhum episódio disponível</option>';libStatus('Não há episódios neste idioma para este título. Experimente inglês.',true);return;}
+  chapters.forEach((c,i)=>{const a=c.attributes||{},o=document.createElement('option');o.value=String(i);const groups=(c.relationships||[]).filter(x=>x.type==='scanlation_group').map(x=>x.attributes?.name).filter(Boolean);o.textContent=(a.volume?'Vol. '+a.volume+' · ':'')+(a.chapter?'Cap. '+a.chapter:'Capítulo sem número')+(a.title?' — '+a.title:'')+(groups.length?' ['+groups.join(', ')+']':'');$('libChapter').appendChild(o);});
+  libStatus(chapters.length+' episódio(s) encontrado(s) em '+(mdLang()==='pt-br'?'português':'inglês')+'. Escolha um e toque em “Ler capítulo”.');$('libDetail').scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(e){console.error(e);$('libChapter').innerHTML='<option value="">Falha ao carregar episódios</option>';libStatus('Não consegui carregar os episódios ('+e.message+').',true);}
+}
+async function libReadChapter(idx){
+ const ch=reader.chapters[idx];if(!ch)return;const myLoad=++reader.loadId;clearAll();userStopped=false;reader.idx=idx;$('libChapter').value=String(idx);state.loading=true;
+ const num=ch.attributes?.chapter||'único';setProgress(0,'Cap. '+num+': buscando páginas no MangaDex…');let failed=0;
+ try{
+  const info=await mdGet('/at-home/server/'+ch.id,{});const saver=$('libSaver').checked;const useSaver=saver&&info.chapter.dataSaver?.length;const files=useSaver?info.chapter.dataSaver:info.chapter.data;if(!files?.length)throw new Error('o MangaDex não forneceu páginas');
+  const folder=useSaver?'data-saver':'data';
+  for(let i=0;i<files.length;i++){if(myLoad!==reader.loadId)return;const url=info.baseUrl+'/'+folder+'/'+info.chapter.hash+'/'+files[i];setProgress(i/files.length*100,'Cap. '+num+': baixando página '+(i+1)+'/'+files.length);
+   try{const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);const blob=await r.blob();if(myLoad!==reader.loadId)return;addSources([{blob,name:'Cap. '+num+' — pág. '+(i+1)}]);runQueue();}catch(e){failed++;}
+  }
+  if(failed===files.length)libStatus('Não foi possível baixar as páginas. Verifique a conexão e tente novamente.',true);else if(failed)libStatus(failed+' página(s) não carregaram e foram puladas.',true);else libStatus('Episódio '+num+' carregado. As páginas estão sendo processadas pelo leitor.');
+ }catch(e){console.error(e);libStatus('Não foi possível abrir o episódio ('+e.message+').',true);}finally{if(myLoad===reader.loadId)state.loading=false;}
+}
+
+/* chamado quando a leitura do capítulo termina: segue para o próximo, se ativado */
+function maybeNextChapter(){
+  if (userStopped || !$('libAutoNext').checked) return false;
+  if (reader.idx < 0 || reader.idx + 1 >= reader.chapters.length) return false;
+  libReadChapter(reader.idx + 1);
+  return true;
+}
+
+/* ============================================================
+   EVENTOS
+============================================================ */
+$('fileInput').addEventListener('change', e => { handleFiles(e.target.files).finally(() => { e.target.value = ''; }); });
+$('folderInput').addEventListener('change', e => { handleFiles(e.target.files).finally(() => { e.target.value = ''; }); });
+$('clearBtn').addEventListener('click', clearAll);
+$('reapplyBtn').addEventListener('click', reapplyFilter);
+$('urlBtn').addEventListener('click', loadFromUrl);
+$('urlInput').addEventListener('keydown', e => { if (e.key === 'Enter') loadFromUrl(); });
+
+$('strictFilterToggle').addEventListener('change', () => {
+  state.pages.forEach(p => { applyFilter(p); renderBubbles(p); });
+  updateCounters();
+});
+$('showPreviewToggle').addEventListener('change', () => {
+  const show = $('showPreviewToggle').checked;
+  state.pages.forEach(p => { if (p.elImgWrap) p.elImgWrap.style.display = show ? '' : 'none'; });
+});
+$('markBubblesToggle').addEventListener('change', () => {
+  state.pages.forEach(refreshPageImage);
+});
+
+$('playBtn').addEventListener('click', () => { userStopped = false; startSpeech(false); });
+$('pauseBtn').addEventListener('click', () => { if (synth) synth.pause(); });
+$('resumeBtn').addEventListener('click', () => { if (synth) synth.resume(); });
+$('stopBtn').addEventListener('click', () => { userStopped = true; stopSpeech(); });
+$('rateRange').addEventListener('input', e => {
+  rate = parseFloat(e.target.value) || 1;
+  $('rateLabel').textContent = rate.toFixed(1) + 'x';
+});
+
+$('libSearchBtn').addEventListener('click', () => libSearch());
+$('libTerm').addEventListener('keydown', e => { if (e.key === 'Enter') libSearch(); });
+$('libRead').addEventListener('click', () => {
+  const i = parseInt($('libChapter').value, 10);
+  if (!isNaN(i)) libReadChapter(i);
+});
+$('libPrev').addEventListener('click', () => { const i = parseInt($('libChapter').value, 10) - 1; if (i >= 0) libReadChapter(i); });
+$('libNext').addEventListener('click', () => {
+  const i = parseInt($('libChapter').value, 10) + 1;
+  if (i < reader.chapters.length) libReadChapter(i);
+});
+$('libLang').addEventListener('change', () => {
+  readLangPrefix = $('libLang').value === 'en' ? 'en' : 'pt';
+  pickVoice();
+  if (reader.manga) openManga(reader.manga, document.querySelector('.lib-card.sel'));
+});
+
+if (synth){
+  pickVoice();
+  if (typeof synth.onvoiceschanged !== 'undefined') synth.onvoiceschanged = pickVoice;
+  setTimeout(pickVoice, 800);
+} else {
+  pickVoice();
+}
+window.addEventListener('beforeunload', () => { if (synth) synth.cancel(); });
+
+updateCounters();
+})();
+</script>
+</body>
+</html>
