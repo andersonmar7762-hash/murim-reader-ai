@@ -266,6 +266,8 @@
   .lib-card .k{padding:0 7px 7px;font-size:.68rem;color:var(--accent)}
   #libDetail{display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
   .lib-source-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.lib-source-links a{display:inline-flex;padding:9px 12px;border:1px solid var(--border);border-radius:999px;color:var(--accent);text-decoration:none;background:var(--card2);font-size:.92rem}.lib-source-caption{width:100%;color:var(--muted);font-size:.9rem;line-height:1.4}
+  .lib-import-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding:12px;background:var(--card2);border:1px solid var(--border);border-radius:12px}
+  .lib-import-tools small{display:block;color:var(--muted);font-size:.78rem;line-height:1.4;margin-top:4px;max-width:520px}
   .lib-head{display:flex;gap:12px;align-items:flex-start}
   .lib-head img{width:70px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:#000;flex:0 0 auto}
   .lib-info b{display:block;font-size:1rem}
@@ -374,6 +376,11 @@
     <p class="hint">Pesquise pelo nome verdadeiro do mangá. Escolha um resultado para ver os episódios disponíveis no idioma selecionado.</p>
     <div id="libStatus"></div>
     <div id="libSourceLinks" class="lib-source-links" aria-live="polite"></div>
+    <div class="lib-import-tools">
+      <div><b>Adicionar capítulo ao leitor</b><small>Importe páginas ou capítulos baixados que você tem direito de acessar. As imagens serão enviadas ao OCR automaticamente.</small></div>
+      <button class="btn primary" id="libImportBtn" type="button">＋ Importar arquivos</button>
+      <input id="libImportInput" type="file" accept="image/*,.pdf,.zip,.cbz" multiple hidden>
+    </div>
     <div id="libResults" class="lib-grid"></div>
 
     <div id="libDetail">
@@ -1805,16 +1812,17 @@ async function mdGet(path,params){
  if(!r.ok)throw new Error(r.status===429?'limite de consultas atingido (429)':'MangaDex respondeu '+r.status);
  return r.json();
 }
-function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}function renderSourceSearchLinks(term){
+function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}
+function renderSourceSearchLinks(term){
  const box=$('libSourceLinks');box.innerHTML='';
  const caption=document.createElement('div');caption.className='lib-source-caption';
- caption.textContent='Outras fontes: toque para pesquisar este título. A disponibilidade dos capítulos depende de cada site.';
+ caption.textContent='Fontes externas: abra a busca do título. Depois importe as páginas que você baixou e tem direito de acessar. O leitor não contorna paywalls nem proteções.';
  box.appendChild(caption);
  const q=encodeURIComponent(term);
  const sources=[
-  {name:'MangaOwl',url:'https://mangaowl.io/read-1/the-legend-of-the-northern-blade/'},
-  {name:'Tappytoon (oficial)',url:'https://www.tappytoon.com/en/book/legend-of-northern-blade'},
-  {name:'Pesquisar nas outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' capítulos manhwa')}
+  {name:'Tappytoon (oficial)',url:'https://www.tappytoon.com/en/search?keyword='+q},
+  {name:'Pesquisar título na web',url:'https://www.google.com/search?q='+encodeURIComponent('"'+term+'" manhwa official chapters')},
+  {name:'Pesquisar outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' manhwa chapters')}
  ];
  sources.forEach(source=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href=source.url;a.textContent=source.name+' ↗';box.appendChild(a);});
 }
@@ -1949,6 +1957,19 @@ $('rateRange').addEventListener('input', e => {
 
 $('libSearchBtn').addEventListener('click', () => libSearch());
 $('libTerm').addEventListener('keydown', e => { if (e.key === 'Enter') libSearch(); });
+$('libImportBtn').addEventListener('click', () => $('libImportInput').click());
+$('libImportInput').addEventListener('change', e => {
+  const files=e.target.files;
+  if(files&&files.length){
+    libStatus('Importando arquivos para o leitor e iniciando o OCR…');
+    handleFiles(files).then(() => {
+      libStatus('Arquivos importados. As páginas foram adicionadas à fila de análise do OCR.');
+    }).catch(err => {
+      console.error(err);
+      libStatus('Não foi possível importar os arquivos: '+err.message,true);
+    }).finally(() => { e.target.value=''; });
+  }
+});
 $('libRead').addEventListener('click', () => {
   const i = parseInt($('libChapter').value, 10);
   if (!isNaN(i)) libReadChapter(i);
