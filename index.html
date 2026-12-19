@@ -1810,8 +1810,13 @@ function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block'
  const caption=document.createElement('div');caption.className='lib-source-caption';
  caption.textContent='Outras fontes: toque para pesquisar este título. A disponibilidade dos capítulos depende de cada site.';
  box.appendChild(caption);
- const sources=['MangaLivre','MangaOwl','MangaTown','MangaRead','ReManga','NineManga','MangaChan','MangaDex'];
- sources.forEach(name=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href='https://www.google.com/search?q='+encodeURIComponent(name+' '+term+' mangá capítulos');a.textContent=name+' ↗';box.appendChild(a);});
+ const q=encodeURIComponent(term);
+ const sources=[
+  {name:'MangaOwl',url:'https://mangaowl.io/read-1/the-legend-of-the-northern-blade/'},
+  {name:'Tappytoon (oficial)',url:'https://www.tappytoon.com/en/book/legend-of-northern-blade'},
+  {name:'Pesquisar nas outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' capítulos manhwa')}
+ ];
+ sources.forEach(source=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href=source.url;a.textContent=source.name+' ↗';box.appendChild(a);});
 }
 
 function mdTitle(m){const t=m.attributes?.title||{};return t['pt-br']||t.en||Object.values(t)[0]||'Sem título';}
