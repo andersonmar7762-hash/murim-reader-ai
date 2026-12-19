@@ -1485,10 +1485,16 @@ async function importChapterPage(){
      const st=el.getAttribute('style')||'',m=st.match(/url\(["']?(.*?)["']?\)/i);
      if(m)addUrl(m[1]);
     });
-    // Alguns leitores guardam as URLs das páginas em JSON ou scripts inline.
-    const scriptText=Array.from(doc.scripts).map(x=>x.textContent||'').join('\n').slice(0,5000000);
-    const scriptUrls=scriptText.match(/https?:\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?/gi)||[];
+    // Alguns leitores guardam as páginas em JSON/JavaScript com barras escapadas
+    // ou URLs de CDN relativas ao protocolo. Normaliza sem executar scripts do site.
+    const scriptText=Array.from(doc.scripts).map(x=>x.textContent||'').join('\n').slice(0,5000000)
+      .replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/').replace(/&amp;/g,'&');
+    const scriptUrls=scriptText.match(/(?:https?:)?\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>\\]*)?/gi)||[];
     scriptUrls.forEach(addUrl);
+    // Alguns leitores colocam URLs de páginas em atributos JSON no próprio HTML.
+    const htmlUrls=html.replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/')
+      .match(/(?:https?:)?\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>\\]*)?/gi)||[];
+    htmlUrls.forEach(addUrl);
     const urls=Array.from(found).filter(u=>{
      try{const x=new URL(u);return ['http:','https:'].includes(x.protocol)&&!/(avatar|logo|icon|banner|sprite|emoji|advert|adsystem|favicon)/i.test(x.pathname);}
      catch(e){return false;}
