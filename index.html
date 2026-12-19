@@ -1933,21 +1933,27 @@ function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block'
 function renderSourceSearchLinks(term){
  const box=$('libSourceLinks');box.innerHTML='';
  const caption=document.createElement('div');caption.className='lib-source-caption';
- caption.textContent='Fontes externas: abra a busca do título. Depois importe as páginas que você baixou e tem direito de acessar. O leitor não contorna paywalls nem proteções.';
+ caption.textContent='Pesquise o título em todas as fontes. Os resultados abrem em uma nova aba; a disponibilidade de capas, capítulos e imagens depende de cada site.';
  box.appendChild(caption);
- const q=encodeURIComponent(term);
+ const q=String(term||'').trim();
+ const siteQuery=(domain)=>'https://www.google.com/search?q='+encodeURIComponent('site:'+domain+' "'+q+'"');
  const sources=[
-  {name:'WEBTOON (oficial)',url:'https://www.webtoons.com/en/search?keyword='+q},
-  {name:'MANGA Plus (oficial)',url:'https://mangaplus.shueisha.co.jp/'},
-  {name:'Tapas (oficial)',url:'https://tapas.io/search?q='+q},
-  {name:'Tappytoon (oficial)',url:'https://www.tappytoon.com/en/search?keyword='+q},
-  {name:'MangaLivre',url:'https://mangalivre.net/'},
-  {name:'MangaFlix',url:'https://mangaflix.net/br/browse'},
-  {name:'GoMangas',url:'https://gomangas.com/mangas'},
-  {name:'Pesquisar título na web',url:'https://www.google.com/search?q='+encodeURIComponent('"'+term+'" manhwa official chapters')},
-  {name:'Pesquisar outras fontes',url:'https://www.google.com/search?q='+encodeURIComponent(term+' manga manhwa chapters')}
+  {name:'WEBTOON',url:'https://www.webtoons.com/en/search?keyword='+encodeURIComponent(q),fallback:siteQuery('webtoons.com')},
+  {name:'MANGA Plus',url:siteQuery('mangaplus.shueisha.co.jp')},
+  {name:'Tapas',url:'https://tapas.io/search?q='+encodeURIComponent(q),fallback:siteQuery('tapas.io')},
+  {name:'Tappytoon',url:'https://www.tappytoon.com/en/search?keyword='+encodeURIComponent(q),fallback:siteQuery('tappytoon.com')},
+  {name:'MangaLivre',url:siteQuery('mangalivre.net')},
+  {name:'MangaFlix',url:siteQuery('mangaflix.net')},
+  {name:'GoMangas',url:siteQuery('gomangas.com')},
+  {name:'MangaDex',url:'https://mangadex.org/titles?q='+encodeURIComponent(q)},
+  {name:'Pesquisar em todas as fontes',url:'https://www.google.com/search?q='+encodeURIComponent(q+' mangá manhwa')}
  ];
- sources.forEach(source=>{const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';a.href=source.url;a.textContent=source.name+' ↗';box.appendChild(a);});
+ sources.forEach(source=>{
+  const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
+  a.href=source.url;a.textContent=source.name+' ↗';
+  if(source.fallback){a.title='Busca alternativa por nome';}
+  box.appendChild(a);
+ });
 }
 
 function mdTitle(m){const t=m.attributes?.title||{};return t['pt-br']||t.en||Object.values(t)[0]||'Sem título';}
