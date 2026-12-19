@@ -419,6 +419,13 @@
       <input type="text" id="urlInput" placeholder="https://site.com/pagina-01.jpg" inputmode="url" autocomplete="off">
       <button class="btn primary" id="urlBtn" type="button">Carregar</button>
     </div>
+    <div class="lib-import-tools">
+      <div><b>Importador universal de capítulo</b><small>Cole o endereço público de uma página de capítulo. O leitor tentará localizar imagens da página e enviá-las ao OCR. Sites com login, bloqueios ou proteção podem não permitir a importação.</small></div>
+      <div class="url-row" style="width:100%">
+        <input type="text" id="chapterPageUrl" placeholder="https://site.com/manga/capitulo-1" inputmode="url" autocomplete="url">
+        <button class="btn primary" id="chapterPageBtn" type="button">Buscar imagens</button>
+      </div>
+    </div>
     <div id="corsNotice"></div>
   </section>
 
@@ -1409,6 +1416,48 @@ function showCors(msg){
   n.textContent = msg;
 }
 
+async function importChapterPage(){
+ const field=$('chapterPageUrl'),btn=$('chapterPageBtn'),raw=(field.value||'').trim();
+ if(!raw)return;
+ let pageUrl;
+ try{pageUrl=new URL(raw);if(!['http:','https:'].includes(pageUrl.protocol))throw new Error('Use um endereço HTTP ou HTTPS.');if(['localhost','127.0.0.1','::1'].includes(pageUrl.hostname))throw new Error('Endereço local não permitido.');}
+ catch(e){showCors('Endereço inválido: '+e.message);return;}
+ btn.disabled=true;btn.textContent='Procurando…';showCors('Analisando a página e procurando imagens públicas…');
+ try{
+  const response=await fetch(mdProxy(pageUrl.href),{headers:{Accept:'text/html,application/xhtml+xml'} ,credentials:'omit'});
+  if(!response.ok)throw new Error('O site respondeu HTTP '+response.status+'.');
+  const html=await response.text();
+  if(!html||html.length>12000000)throw new Error('A página está vazia ou é grande demais para analisar.');
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  const found=new Set();
+  const attrs=['src','data-src','data-original','data-lazy-src','data-url','data-image'];
+  doc.querySelectorAll('img,source').forEach(el=>{
+   attrs.forEach(a=>{const v=el.getAttribute(a);if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}});
+   const srcset=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';
+   srcset.split(',').forEach(part=>{const v=part.trim().split(/\\s+/)[0];if(v)try{found.add(new URL(v,pageUrl).href);}catch(e){}});
+  });
+  const urls=Array.from(found).filter(u=>{try{const x=new URL(u);return ['http:','https:'].includes(x.protocol)&&!/(avatar|logo|icon|banner|sprite|emoji)/i.test(x.pathname); }catch(e){return false;}}).slice(0,120);
+  if(!urls.length)throw new Error('Não encontrei imagens incorporadas no HTML público. O site pode carregar as páginas por JavaScript ou exigir acesso autorizado.');
+  const sources=[];let failed=0;
+  for(let i=0;i<urls.length;i++){
+   try{
+    const imageResponse=await fetch(mdProxy(urls[i]),{credentials:'omit',headers:{Accept:'image/avif,image/webp,image/*,*/*'}});
+    if(!imageResponse.ok)throw new Error('HTTP '+imageResponse.status);
+    const type=(imageResponse.headers.get('content-type')||'').toLowerCase();
+    if(type&&!type.startsWith('image/'))throw new Error('Resposta não é imagem');
+    const blob=await imageResponse.blob();
+    if(!blob.size)throw new Error('Imagem vazia');
+    const name=decodeURIComponent(new URL(urls[i]).pathname.split('/').pop()||('pagina-'+(i+1)));
+    sources.push({blob,name});
+   }catch(e){failed++;}
+  }
+  if(!sources.length)throw new Error('As imagens foram encontradas, mas o navegador não conseguiu baixá-las. O site pode bloquear acesso externo.');
+  userStopped=false;addSources(sources);runQueue();field.value='';
+  showCors(sources.length+' imagem(ns) importada(s) e enviada(s) ao OCR.'+(failed?' '+failed+' imagem(ns) não puderam ser baixadas.':''));
+ }catch(e){console.error(e);showCors('Não foi possível importar esta página: '+e.message+' Se você tiver acesso ao capítulo, também pode baixar as páginas e usar Importar arquivos.');}
+ finally{btn.disabled=false;btn.textContent='Buscar imagens';}
+}
+
 async function loadFromUrl(){
   const url = $('urlInput').value.trim();
   $('corsNotice').style.display = 'none';
@@ -1933,6 +1982,8 @@ $('folderInput').addEventListener('change', e => { handleFiles(e.target.files).f
 $('clearBtn').addEventListener('click', clearAll);
 $('reapplyBtn').addEventListener('click', reapplyFilter);
 $('urlBtn').addEventListener('click', loadFromUrl);
+$('chapterPageBtn').addEventListener('click', importChapterPage);
+$('chapterPageUrl').addEventListener('keydown', e => { if (e.key === 'Enter') importChapterPage(); });
 $('urlInput').addEventListener('keydown', e => { if (e.key === 'Enter') loadFromUrl(); });
 
 $('strictFilterToggle').addEventListener('change', () => {
