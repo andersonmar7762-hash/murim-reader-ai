@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1120">
-<title>Murim Reader AI — Versão 1.v.15</title>
+<title>Murim Reader AI — Versão 1.v.16</title>
 
 <!-- Bibliotecas externas via CDN -->
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -110,6 +110,7 @@
   .switch input:checked + .track::after{transform:translateX(18px)}
   .switch input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
   .switch .lbl{font-size:.92rem}
+  .switch select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:.85rem;max-width:48%}
 
   /* Contadores */
   .counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
@@ -282,8 +283,8 @@
 <div class="container">
 
   <header>
-    <h1>📖 Murim Reader AI — Versão 1.v.15</h1>
-    <p>Leitor de manhwa com OCR em balões brancos, legendas escuras, palavras coloridas e leitura em voz alta</p>
+    <h1>📖 Murim Reader AI — Versão 1.v.16</h1>
+    <p>Leitor de manhwa com OCR em balões, legendas e palavras coloridas, tradução para português e leitura em voz alta</p>
   </header>
 
   <!-- SEÇÃO 1 -->
@@ -330,6 +331,16 @@
         <input type="checkbox" id="colorTextToggle" checked>
         <span class="track"></span>
         <span class="lbl">Ler também palavras coloridas (vermelho, amarelo, azul…) em fundo branco, cinza ou preto</span>
+      </label>
+      <label class="switch" style="cursor:default">
+        <span class="lbl" style="flex:1">Idioma do texto nas imagens <small style="color:var(--muted)">(se não for português, traduz e lê em português; coreano, chinês e japonês baixam dados de OCR na 1ª vez)</small></span>
+        <select id="srcLangSelect">
+          <option value="pt">Português (não traduzir)</option>
+          <option value="en">Inglês → português</option>
+          <option value="ko">Coreano → português</option>
+          <option value="zh">Chinês → português</option>
+          <option value="ja">Japonês → português</option>
+        </select>
       </label>
       <label class="switch">
         <input type="checkbox" id="strictFilterToggle" checked>
@@ -501,7 +512,7 @@ const state = {
   nextId: 1,
   totalJobs: 0,
   doneJobs: 0,
-  workerPromise: null,
+  workers: {},
   loading: false
 };
 
@@ -546,18 +557,26 @@ function imageToCanvas(img){
 /* ============================================================
    OCR (Tesseract)
 ============================================================ */
-function getWorker(){
-  if (!state.workerPromise){
-    state.workerPromise = Tesseract.createWorker('por+eng', 1, {
+const OCR_LANGS = { pt: 'por+eng', en: 'eng', ko: 'kor+eng', zh: 'chi_sim+eng', ja: 'jpn+eng' };
+const CJK = { ko: 1, zh: 1, ja: 1 };
+function srcLang(){
+  const v = $('srcLangSelect') ? $('srcLangSelect').value : 'pt';
+  return OCR_LANGS[v] ? v : 'pt';
+}
+/* um motor de OCR por idioma (o dado de idioma só é baixado quando o idioma é usado) */
+function getWorker(code){
+  code = OCR_LANGS[code] ? code : 'pt';
+  if (!state.workers[code]){
+    state.workers[code] = Tesseract.createWorker(OCR_LANGS[code], 1, {
       logger: m => {
         if (m && m.status && /loading|initializ/i.test(m.status)){
           const p = typeof m.progress === 'number' ? ' ' + Math.round(m.progress * 100) + '%' : '';
-          $('progressText').textContent = 'Preparando OCR: ' + m.status + p;
+          $('progressText').textContent = 'Preparando OCR (' + OCR_LANGS[code] + '): ' + m.status + p;
         }
       }
     });
   }
-  return state.workerPromise;
+  return state.workers[code];
 }
 
 /* ============================================================
@@ -937,11 +956,166 @@ function cleanBubbleText(raw, strict){
   return { text: out, removed };
 }
 
+/* ============================================================
+   TRADUÇÃO PARA PORTUGUÊS (ao vivo, fala por fala)
+============================================================ */
+/* texto de origem: inglês usa o filtro inteligente; CJK só limpa símbolos */
+function cleanSource(raw, lang){
+  if (lang === 'en'){
+    const old = readLangPrefix;
+    readLangPrefix = 'en';
+    try{ return cleanBubbleText(raw, $('strictFilterToggle').checked); }
+    finally{ readLangPrefix = old; }
+  }
+  if (CJK[lang]){
+    const r = cleanBubbleText(raw, false);
+    return { text: joinCjk(r.text, lang), removed: r.removed };
+  }
+  return cleanBubbleText(raw, false);
+}
+
+/* O OCR de coreano/chinês/japonês costuma espaçar os caracteres ("여 기 가"), e isso piora a tradução.
+   Chinês e japonês não usam espaço entre palavras; no coreano, junta sequências de sílabas soltas. */
+function joinCjk(text, lang){
+  let s = String(text || '');
+  if (lang === 'zh' || lang === 'ja'){
+    return s.replace(/(?<![A-Za-z0-9])\s+(?![A-Za-z0-9])/g, '');
+  }
+  const out = [];
+  let run = false;
+  const bare = t => /^\p{Script=Hangul}$/u.test(t);            // uma sílaba solta
+  const tail = t => /^\p{Script=Hangul}\p{P}*$/u.test(t);      // uma sílaba solta, com pontuação final ("다.")
+  s.split(/\s+/).filter(Boolean).forEach(t => {
+    if (tail(t) && out.length && (run || bare(out[out.length - 1]))){
+      out[out.length - 1] += t;
+      run = bare(t);                                          // pontuação encerra a palavra
+    } else { out.push(t); run = false; }
+  });
+  return out.join(' ');
+}
+
+const TR_CODE = { en: 'en', ko: 'ko', zh: 'zh-CN', ja: 'ja' };
+const trCache = new Map();
+const nativeTr = {};
+let trPref = 0;
+
+/* 1) tradutor do próprio Chrome (no aparelho, sem limite) — só existe em versões novas do Chrome no computador */
+async function nativeTranslate(text, lang){
+  if (typeof self.Translator === 'undefined') return null;
+  if (!(lang in nativeTr)){
+    nativeTr[lang] = (async () => {
+      const opt = { sourceLanguage: lang, targetLanguage: 'pt' };
+      if ((await self.Translator.availability(opt)) === 'unavailable') return null;
+      return await self.Translator.create(opt);
+    })().catch(() => null);
+  }
+  const t = await nativeTr[lang];
+  return t ? await t.translate(text) : null;
+}
+/* 2) Google Tradutor (endereço público não oficial: pode ser limitado ou sair do ar) */
+async function gtxTranslate(text, lang){
+  const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + TR_CODE[lang] +
+    '&tl=pt&dt=t&q=' + encodeURIComponent(text);
+  const j = await netFetch(url, { kind: 'json', accept: 'application/json', timeout: 8000 });
+  const parts = Array.isArray(j) && Array.isArray(j[0]) ? j[0].map(s => (s && s[0]) || '') : [];
+  const out = parts.join('');
+  if (!out) throw new Error('resposta vazia');
+  return out;
+}
+/* 3) MyMemory (cota grátis diária, por isso fica de reserva) */
+async function myMemoryTranslate(text, lang){
+  const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) +
+    '&langpair=' + encodeURIComponent(TR_CODE[lang] + '|pt-BR');
+  const j = await netFetch(url, { kind: 'json', accept: 'application/json', timeout: 8000 });
+  if (!j || !j.responseData || typeof j.responseData.translatedText !== 'string') throw new Error('resposta inválida');
+  if (j.responseStatus && Number(j.responseStatus) !== 200) throw new Error(j.responseDetails || ('MyMemory ' + j.responseStatus));
+  return j.responseData.translatedText
+    .replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}
+const TR_PROVIDERS = [nativeTranslate, gtxTranslate, myMemoryTranslate];
+
+function chunkText(s, max){
+  if (s.length <= max) return [s];
+  const out = [];
+  let cur = '';
+  s.split(/(?<=[.!?。！？…])\s*/).forEach(p => {
+    if ((cur + ' ' + p).length > max && cur){ out.push(cur); cur = p; }
+    else cur = cur ? cur + ' ' + p : p;
+  });
+  if (cur) out.push(cur);
+  const fin = [];
+  out.forEach(c => { while (c.length > max){ fin.push(c.slice(0, max)); c = c.slice(max); } if (c) fin.push(c); });
+  return fin;
+}
+
+/* devolve { ok, text, error }; lembra qual tradutor funcionou por último e começa por ele */
+async function translateToPt(text, lang){
+  text = String(text || '').trim();
+  if (!text) return { ok: true, text: '' };
+  const key = lang + '|' + text;
+  if (trCache.has(key)) return { ok: true, text: trCache.get(key) };
+  const chunks = chunkText(text, 450);
+  const order = TR_PROVIDERS.map((p, i) => i);
+  order.splice(order.indexOf(trPref), 1);
+  order.unshift(trPref);
+  let lastErr = null;
+  for (const idx of order){
+    try{
+      const parts = [];
+      for (const c of chunks){
+        const out = await TR_PROVIDERS[idx](c, lang);
+        if (out == null) throw new Error('tradutor indisponível');
+        parts.push(String(out).trim());
+      }
+      const full = parts.join(' ').replace(/\s+/g, ' ').trim();
+      if (!full) throw new Error('tradução vazia');
+      trCache.set(key, full);
+      trPref = idx;
+      return { ok: true, text: full };
+    }catch(e){ lastErr = e; }
+  }
+  return { ok: false, text: '', error: (lastErr && lastErr.message) || 'erro' };
+}
+
+/* falas cuja tradução falhou voltam a tentar quando o usuário toca em "Reaplicar filtro" */
+async function retryTranslations(){
+  const session = state.session;
+  for (const p of state.pages.slice()){
+    for (const b of p.bubbles.slice()){
+      if (!b.needsTr || !b.src || b.edited) continue;
+      const tr = await translateToPt(b.src, b.srcLang);
+      if (session !== state.session) return;
+      if (!tr.ok){
+        $('progressText').textContent = '⚠️ Tradução indisponível agora (' + tr.error + '). Tente de novo em instantes.';
+        return;
+      }
+      b.needsTr = false;
+      b.tr = tr.text;
+      b.text = cleanBubbleText(tr.text, $('strictFilterToggle').checked).text;
+      if (b.ta){
+        if (document.activeElement !== b.ta) b.ta.value = b.text;
+        b.ta.placeholder = '(sem texto)';
+        autoGrow(b.ta);
+      }
+      if (b.el) b.el.classList.toggle('empty', !b.text.trim());
+      updateCounters();
+      if (b.text.trim()) maybeAutoStart();
+    }
+  }
+}
+
+/* a voz acompanha o texto lido: português quando há tradução; senão, o idioma dos capítulos da biblioteca */
+function updateReadLang(){
+  const want = srcLang() !== 'pt' ? 'pt' : ($('libLang').value === 'en' ? 'en' : 'pt');
+  if (want !== readLangPrefix){ readLangPrefix = want; pickVoice(); }
+}
+
 function applyFilter(page){
   const strict = $('strictFilterToggle').checked;
   page.bubbles.forEach(b => {
     if (b.edited || b.manual) return;
-    const r = cleanBubbleText(b.raw, strict);
+    const base = (b.srcLang && b.srcLang !== 'pt') ? (b.tr || '') : b.raw;   // fala traduzida: filtra a tradução
+    const r = cleanBubbleText(base, strict);
     b.text = r.text;
     b.removed = r.removed;
   });
@@ -1063,7 +1237,7 @@ function createBubbleEl(page, b, pendingText){
   const ta = document.createElement('textarea');
   ta.value = b.text || '';
   ta.rows = 1;
-  ta.placeholder = pendingText || '(sem texto)';
+  ta.placeholder = pendingText || (b.needsTr ? '(tradução indisponível) ' + (b.src || '') : '(sem texto)');
   ta.addEventListener('input', () => {
     b.text = ta.value;
     b.edited = true;
@@ -1285,9 +1459,17 @@ function collectWords(data){
   return [];
 }
 
-function extractConfidentText(data, info){
+function extractConfidentText(data, info, lang){
   if (info) info.rejected = 0;
   const words = collectWords(data);
+  if (lang === 'en'){
+    // fontes de mangá fazem o "I" parecer uma barra: "AND THEN | VANISHED" -> "AND THEN I VANISHED"
+    words.forEach((w, k) => {
+      const t = String(w.text || '').trim();
+      if (/^[|!1l]$/.test(t) && typeof w.confidence === 'number' && w.confidence >= 60 && k > 0 && k < words.length - 1 &&
+          /\p{L}{2,}/u.test(words[k - 1].text) && /\p{L}{2,}/u.test(words[k + 1].text)) w.text = 'I';
+    });
+  }
   if (!words.length){
     // biblioteca sem detalhes por palavra: usa o texto, só se for majoritariamente letras
     const t = (data && data.text) || '';
@@ -1310,7 +1492,8 @@ function extractConfidentText(data, info){
       return;                                     // símbolos e lixo não contam
     }
     if (letters / core.length < 0.8) return;      // mistura estranha de letras e números
-    const minConf = letters <= 2 ? 75 : 60;
+    // CJK: palavras de 1-2 caracteres são normais; inglês: "I" e "A" sozinhos têm confiança baixa mas são palavras reais
+    const minConf = CJK[lang] ? 60 : ((lang === 'en' && /^[IA]\P{L}*$/u.test(t)) ? 45 : (letters <= 2 ? 75 : 60));
     if (conf < minConf) return;
     kept.push({ idx, t, line: w.line });
     confSum += conf;
@@ -1320,7 +1503,8 @@ function extractConfidentText(data, info){
   const avg = confSum / kept.length;
   const totalLetters = (kept.map(k => k.t).join('').match(/\p{L}/gu) || []).length;
   if (avg < 62) return '';
-  if (kept.length < 2 && !(totalLetters >= 4 && avg >= 70)) return '';
+  // coreano/chinês/japonês: uma linha curta (ex.: 2 caracteres) já é uma fala completa
+  if (kept.length < 2 && !(totalLetters >= (CJK[lang] ? 2 : 4) && avg >= 70)) return '';
   // maioria é lixo => objeto (exceto quando o que sobrou é muito confiável)
   if (considered >= 4 && kept.length / considered < 0.5 && avg < 80) return '';
   // devolve na ordem original, incluindo números vizinhos de palavras aprovadas
@@ -1369,6 +1553,8 @@ async function processPage(page, session){
   const withColor = bubbleOnly && $('colorTextToggle').checked;
   page.darkText = withDark;
   page.colorText = withColor;
+  const lang = srcLang();
+  page.srcLang = lang;
   if (bubbleOnly){
     await new Promise(r => setTimeout(r, 0));
     boxes = detectWhiteBubbles(canvas, withDark, withColor);
@@ -1404,13 +1590,13 @@ async function processPage(page, session){
 
   let worker;
   try{
-    worker = await getWorker();
+    worker = await getWorker(lang);
     if (session !== state.session) return;
     await worker.setParameters({ tessedit_pageseg_mode: bubbleOnly ? '6' : '11' });
   }catch(err){
     // sem OCR não dá para confirmar letras: não mostra balões não verificados
     console.error(err);
-    state.workerPromise = null;
+    delete state.workers[lang];
     if (session !== state.session) return;
     page.bubbles = page.bubbles.filter(b => b.manual);
     page.markedImageUrl = page.originalImageUrl;
@@ -1433,13 +1619,13 @@ async function processPage(page, session){
     try{
       const res = await worker.recognize(crop);
       const info = {};
-      raw = extractConfidentText(res && res.data, info);
+      raw = extractConfidentText(res && res.data, info, lang);
       if (bubbleOnly && info.rejected > 0){
         // o modo "bloco" às vezes corta o fim do texto: tenta o modo "esparso" e fica com o mais completo
         await worker.setParameters({ tessedit_pageseg_mode: '11' });
         const res2 = await worker.recognize(crop);
         await worker.setParameters({ tessedit_pageseg_mode: '6' });
-        const raw2 = extractConfidentText(res2 && res2.data);
+        const raw2 = extractConfidentText(res2 && res2.data, null, lang);
         const cnt = s => (String(s).match(/\p{L}/gu) || []).length;
         if (cnt(raw2) >= cnt(raw) + 3) raw = raw2;   // só troca se for claramente mais completo
       }
@@ -1448,19 +1634,43 @@ async function processPage(page, session){
         const cntL = s => (String(s || '').match(/\p{L}/gu) || []).length;
         if (cntL(raw) < 2){
           const res3 = await worker.recognize(cropForOcr(canvas, b.box, 'color'));
-          const raw3 = extractConfidentText(res3 && res3.data);
+          const raw3 = extractConfidentText(res3 && res3.data, null, lang);
           if (cntL(raw3) > cntL(raw)) raw = raw3;
         }
       }
     }catch(e){ console.error(e); }
     if (session !== state.session) return;
     b.raw = raw;
-    const r = cleanBubbleText(raw, $('strictFilterToggle').checked);
-    b.text = r.text;
-    b.removed = r.removed;
+    b.srcLang = lang;
+    if (lang === 'pt'){
+      const r = cleanBubbleText(raw, $('strictFilterToggle').checked);
+      b.text = r.text;
+      b.removed = r.removed;
+    } else {
+      // outro idioma: limpa o texto de origem, traduz para português e só então entrega para a voz
+      const r = cleanSource(raw, lang);
+      b.src = r.text;
+      b.removed = r.removed;
+      b.text = '';
+      if (b.src.trim()){
+        if (b.ta) b.ta.placeholder = 'Traduzindo…';
+        $('progressText').textContent = 'Página ' + n + ': traduzindo fala ' + (i + 1) + '/' + detected.length;
+        const tr = await translateToPt(b.src, lang);
+        if (session !== state.session) return;
+        b.needsTr = !tr.ok;
+        b.tr = tr.ok ? tr.text : null;
+        if (tr.ok){
+          const c = cleanBubbleText(tr.text, $('strictFilterToggle').checked);
+          b.text = c.text;
+          b.removed += c.removed;
+        } else {
+          $('progressText').textContent = '⚠️ Tradução indisponível agora (' + tr.error + '). Toque em 🔄 Reaplicar filtro para tentar de novo.';
+        }
+      }
+    }
     if (b.ta){
       if (document.activeElement !== b.ta) b.ta.value = b.text;
-      b.ta.placeholder = '(sem texto)';
+      b.ta.placeholder = b.needsTr ? '(tradução indisponível) ' + b.src : '(sem texto)';
       autoGrow(b.ta);
     }
     if (b.el) b.el.classList.toggle('empty', !b.text.trim());
@@ -1590,12 +1800,11 @@ async function imageFingerprint(blob){
   return bits;
  }finally{bitmap.close();}
 }
-function fingerprintIsDuplicate(fp){
- let best=65;
+function fingerprintIsDuplicate(fp,size){
+ // só é repetida se a "impressão digital" é quase igual E o tamanho do arquivo também (páginas lisas/pretas não somem)
  for(const old of importedImageFingerprints){
-  let d=0;for(let i=0;i<64;i++)if(fp[i]!==old[i])d++;
-  if(d<best)best=d;
-  if(d<=4)return true;
+  let d=0;for(let i=0;i<64;i++)if(fp[i]!==old.fp[i])d++;
+  if(d<=2&&Math.abs(size-old.size)<=Math.max(2048,old.size*0.15))return true;
  }
  return false;
 }
@@ -1613,16 +1822,14 @@ async function importChapterPage(){
   }catch(e){}
  }
  if(!pageUrls.length){showCors('Cole links públicos HTTP/HTTPS de capítulos, um por linha ou separados por ponto e vírgula.');return;}
- btn.disabled=true;btn.textContent='Procurando imagens…';
+ btn.disabled=true;btn.textContent='Procurando imagens…';state.importing=true;
  let totalAdded=0,totalDuplicates=0,totalFailed=0,sourceReports=[];
  try{
   for(let sourceIndex=0;sourceIndex<pageUrls.length;sourceIndex++){
    const pageUrl=pageUrls[sourceIndex];
    showCors('Fonte '+(sourceIndex+1)+' de '+pageUrls.length+': analisando '+pageUrl.hostname+'…');
    try{
-    const response=await fetch(mdProxy(pageUrl.href),{headers:{Accept:'text/html,application/xhtml+xml'},credentials:'omit'});
-    if(!response.ok)throw new Error('HTTP '+response.status);
-    const html=await response.text();
+    const html=await netFetch(pageUrl.href,{kind:'text',accept:'text/html,application/xhtml+xml',timeout:25000});
     if(!html||html.length>12000000)throw new Error('página vazia ou grande demais');
     const doc=new DOMParser().parseFromString(html,'text/html');
     const found=new Set();
@@ -1658,26 +1865,25 @@ async function importChapterPage(){
      catch(e){return false;}
     }).slice(0,200);
     if(!urls.length)throw new Error('nenhuma imagem foi encontrada no HTML público; o site pode carregar imagens por JavaScript ou exigir acesso');
-    const sources=[];
-    for(let i=0;i<urls.length;i++){
-     try{
-      const ir=await fetch(mdProxy(urls[i]),{credentials:'omit',headers:{Accept:'image/avif,image/webp,image/*,*/*'}});
-      if(!ir.ok)throw new Error('HTTP '+ir.status);
-      const type=(ir.headers.get('content-type')||'').toLowerCase();
-      if(type&&!type.startsWith('image/'))throw new Error('não é imagem');
-      const blob=await ir.blob();if(!blob.size)throw new Error('imagem vazia');
+    const items=urls.map((u,i)=>{let name='pagina-'+(i+1);try{name=decodeURIComponent(new URL(u).pathname.split('/').pop()||name);}catch(e){}return{url:u,name};});
+    let added=0;
+    const dl=await downloadOrdered(items,{
+     concurrency:4,attempts:3,minBytes:6000,
+     onProgress:(ok,bad,n)=>showCors('Fonte '+(sourceIndex+1)+' de '+pageUrls.length+' ('+pageUrl.hostname+'): '+(ok+bad)+'/'+n+' imagens verificadas'+(bad?' · '+bad+' falha(s)':'')),
+     filter:async blob=>{
       if(blob.size>25*1024*1024)throw new Error('imagem acima de 25 MB');
-      const fp=await imageFingerprint(blob);
-      if(fingerprintIsDuplicate(fp)){totalDuplicates++;continue;}
-      importedImageFingerprints.push(fp);
-      const name=decodeURIComponent(new URL(urls[i]).pathname.split('/').pop()||('pagina-'+(i+1)));
-      sources.push({blob,name});
-     }catch(e){totalFailed++;}
-    }
-    if(sources.length){
-     userStopped=false;addSources(sources);totalAdded+=sources.length;
-     sourceReports.push(pageUrl.hostname+': '+sources.length+' imagem(ns) nova(s)');
-    }else sourceReports.push(pageUrl.hostname+': nenhuma imagem nova (repetidas ou bloqueadas)');
+      let fp=null;try{fp=await imageFingerprint(blob);}catch(e){}   // sem impressão digital, a página entra mesmo assim
+      if(fp){
+       if(fingerprintIsDuplicate(fp,blob.size))return false;
+       importedImageFingerprints.push({fp,size:blob.size});
+      }
+      return true;
+     },
+     onFlush:batch=>{userStopped=false;addSources(batch);runQueue();added+=batch.length;}
+    });
+    totalAdded+=added;totalDuplicates+=dl.skipped;totalFailed+=dl.failures.length;
+    if(added)sourceReports.push(pageUrl.hostname+': '+added+' imagem(ns) nova(s)');
+    else sourceReports.push(pageUrl.hostname+': nenhuma imagem nova (repetidas ou bloqueadas)');
    }catch(e){
     sourceReports.push(pageUrl.hostname+': não foi possível acessar ('+e.message+')');
    }
@@ -1688,7 +1894,7 @@ async function importChapterPage(){
    (totalDuplicates?totalDuplicates+' repetida(s) ignorada(s). ':'')+
    (totalFailed?totalFailed+' imagem(ns) não puderam ser baixadas. ':'')+summary+
    ' Se uma fonte falhar, tente o link direto do capítulo ou importe as imagens baixadas no aparelho.');
- }finally{btn.disabled=false;btn.textContent='Buscar em todas as fontes';}
+ }finally{state.importing=false;btn.disabled=false;btn.textContent='Buscar em todas as fontes';}
 }
 async function loadFromUrl(){
   const url = $('urlInput').value.trim();
@@ -1698,15 +1904,7 @@ async function loadFromUrl(){
   const btn = $('urlBtn');
   btn.disabled = true; btn.textContent = 'Carregando…';
   try{
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.startsWith('image/')){
-      showCors('⚠️ O endereço não retornou uma imagem (content-type: ' + (ct || 'desconhecido') +
-        '). Salve as imagens no aparelho e envie-as pelo seletor de arquivos acima.');
-      return;
-    }
-    const blob = await res.blob();
+    const blob = await netFetch(url, { accept: 'image/avif,image/webp,image/*,*/*', timeout: 25000 });
     let name = 'imagem-url';
     try{ name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || name; }catch(e){}
     addSources([{ blob, name }]);
@@ -1745,11 +1943,13 @@ function reapplyFilter(){
   const bo = $('bubbleOnlyToggle').checked;
   const dk = $('darkTextToggle').checked;
   const ck = $('colorTextToggle').checked;
+  const sl = srcLang();
   let needsOcr = false;
   state.pages.forEach(p => {
     const modeChanged = p.mode && p.mode !== (bo ? 'bubble' : 'full');
     const darkChanged = bo && p.mode === 'bubble' && (!!p.darkText !== dk || !!p.colorText !== ck);   // ligou/desligou letras claras ou palavras coloridas
-    if ((modeChanged || darkChanged) && p.blob){
+    const langChanged = !!p.mode && (p.srcLang || 'pt') !== sl;   // trocou o idioma do texto das imagens
+    if ((modeChanged || darkChanged || langChanged) && p.blob){
       if (!state.queue.includes(p)){ enqueue(p); needsOcr = true; }
     } else {
       applyFilter(p);
@@ -1758,6 +1958,7 @@ function reapplyFilter(){
   });
   updateCounters();
   if (needsOcr) runQueue();
+  retryTranslations();
 }
 
 /* ============================================================
@@ -2033,7 +2234,7 @@ function waitForMore(afterItem, fallbackIdx, tok){
   const k = afterItem ? now.findIndex(x => x.bubble === afterItem.bubble) : -1;
   const ni = k >= 0 ? k + 1 : fallbackIdx;
   if (ni < now.length){ queueItem(ni, tok); return; }
-  if (state.running || state.queue.length || state.loading){
+  if (state.running || state.queue.length || state.loading || state.importing){
     $('nowReading').textContent = '⏳ Aguardando as próximas palavras…';
     setTimeout(() => waitForMore(afterItem, fallbackIdx, tok), 500);
     return;
@@ -2130,13 +2331,98 @@ document.addEventListener('visibilitychange', () => {
 ============================================================ */
 const MD_API='https://api.mangadex.org', MD_COVERS='https://uploads.mangadex.org/covers/', MD_PROXY='https://proxy.cors.dev/';
 function mdProxy(url){return MD_PROXY+url;}
+
+/* ---------- Rede robusta: direto primeiro, depois vários intermediários ----------
+   Muitos sites de imagem aceitam download direto; os que bloqueiam (CORS) passam pelos intermediários.
+   A rota que funcionou para cada site fica na frente da fila, então o próximo download já sai pelo caminho certo. */
+const NET_ROUTES=[
+ {name:'direto',build:u=>u,timeout:9000},
+ {name:'cors.dev',build:u=>MD_PROXY+u},
+ {name:'corsproxy',build:u=>'https://corsproxy.io/?url='+encodeURIComponent(u)},
+ {name:'allorigins',build:u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u)},
+ {name:'codetabs',build:u=>'https://api.codetabs.com/v1/proxy/?quest='+encodeURIComponent(u)}
+];
+const routeMemory={};
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function fetchTimed(url,opts,ms){
+ const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms);
+ try{return await fetch(url,Object.assign({},opts,{signal:ctl.signal}));}
+ finally{clearTimeout(timer);}
+}
+/* kind: 'blob' (imagem), 'text' (HTML) ou 'json'. Falha só depois de tentar todas as rotas. */
+async function netFetch(url,opt){
+ opt=opt||{};
+ const kind=opt.kind||'blob',accept=opt.accept||'*/*',timeout=opt.timeout||20000,minBytes=opt.minBytes||1;
+ let host='';try{host=new URL(url).hostname;}catch(e){}
+ const order=NET_ROUTES.map((r,i)=>i);
+ const pref=routeMemory[host];
+ if(pref!==undefined){order.splice(order.indexOf(pref),1);order.unshift(pref);}
+ let lastErr=null;
+ for(const idx of order){
+  const route=NET_ROUTES[idx];
+  try{
+   const r=await fetchTimed(route.build(url),{credentials:'omit',headers:{Accept:accept}},Math.min(timeout,route.timeout||timeout));
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+   let out;
+   if(kind==='json')out=await r.json();
+   else if(kind==='text'){out=await r.text();if(!out||out.length<200)throw new Error('resposta vazia');}
+   else{
+    if(type&&!type.startsWith('image/')&&type!=='application/octet-stream'&&type!=='binary/octet-stream')throw new Error('não é imagem ('+type+')');
+    const data=await r.blob();
+    if(data.size<minBytes)throw new Error('imagem vazia ou pequena demais');
+    out=new Blob([data],{type:(data.type&&data.type.startsWith('image/'))?data.type:(type.startsWith('image/')?type:mimeFromName(url.split('?')[0]))});
+   }
+   routeMemory[host]=idx;
+   return out;
+  }catch(e){
+   lastErr=(e&&e.name==='AbortError')?new Error('tempo esgotado'):e;
+  }
+ }
+ throw lastErr||new Error('falha de rede');
+}
+/* Baixa várias imagens em paralelo (4 por vez) e entrega as páginas SEMPRE na ordem certa,
+   assim que cada trecho inicial estiver pronto, para o OCR e a voz começarem cedo.
+   Cada imagem tem até 'attempts' tentativas; a página só é dada como perdida depois disso. */
+async function downloadOrdered(items,o){
+ o=o||{};
+ const concurrency=o.concurrency||4,attempts=o.attempts||3,minBytes=o.minBytes||1;
+ const cancelled=o.cancelled||(()=>false),onProgress=o.onProgress||(()=>{}),onFlush=o.onFlush||(()=>{}),filter=o.filter||null;
+ const n=items.length,results=new Array(n).fill(undefined);
+ let next=0,flushed=0,ok=0,skipped=0;const failures=[];
+ const flush=()=>{
+  const batch=[];
+  while(flushed<n&&results[flushed]!==undefined){if(results[flushed])batch.push(results[flushed]);flushed++;}
+  if(batch.length)onFlush(batch);
+ };
+ const worker=async()=>{
+  while(!cancelled()){
+   const i=next++;if(i>=n)return;
+   let blob=null,err=null;
+   for(let a=1;a<=attempts&&!blob&&!cancelled();a++){
+    try{blob=await netFetch(items[i].url,{accept:'image/avif,image/webp,image/*,*/*',timeout:20000,minBytes});}
+    catch(e){err=e;if(a<attempts)await delay(500*a);}
+   }
+   if(cancelled())return;
+   let keep=true;
+   if(blob&&filter){try{keep=await filter(blob,items[i]);}catch(e){err=e;blob=null;}}
+   if(blob&&keep===false){skipped++;results[i]=null;}
+   else if(blob){ok++;results[i]={blob,name:items[i].name};}
+   else{failures.push({index:i,error:(err&&err.message)||'erro'});results[i]=null;}
+   onProgress(ok,failures.length,n);
+   flush();
+  }
+ };
+ await Promise.all(Array.from({length:Math.min(concurrency,n)},worker));
+ failures.sort((a,b)=>a.index-b.index);
+ return {ok,skipped,failures};
+}
 const reader={manga:null,chapters:[],idx:-1,loadId:0,results:[]};
 async function mdGet(path,params){
  const u=new URL(MD_API+path);
  Object.entries(params||{}).forEach(([k,v])=>{if(Array.isArray(v))v.forEach(x=>u.searchParams.append(k,String(x)));else if(v!==undefined&&v!==null&&v!=='')u.searchParams.set(k,String(v));});
- const r=await fetch(mdProxy(u.toString()),{headers:{Accept:'application/json'},credentials:'omit'});
- if(!r.ok)throw new Error(r.status===429?'limite de consultas atingido (429)':'MangaDex respondeu '+r.status);
- return r.json();
+ try{return await netFetch(u.toString(),{kind:'json',accept:'application/json',timeout:20000});}
+ catch(e){throw new Error(/HTTP 429/.test(e.message)?'limite de consultas atingido (429)':'MangaDex respondeu com erro ('+e.message+')');}
 }
 function libStatus(msg,isErr){const e=$('libStatus');e.style.display=msg?'block':'none';e.textContent=msg||'';e.classList.toggle('err',!!isErr);}
 function renderSourceSearchLinks(term){
@@ -2212,7 +2498,6 @@ async function openManga(m,btn){
 async function libReadChapter(idx){
  const ch=reader.chapters[idx];if(!ch)return;const myLoad=++reader.loadId;clearAll();userStopped=false;reader.idx=idx;$('libChapter').value=String(idx);state.loading=true;
  const num=ch.attributes?.chapter||'único';setProgress(0,'Cap. '+num+': buscando páginas no MangaDex…');
- let failed=0, firstError='', downloaded=[];
  try{
   const info=await mdGet('/at-home/server/'+ch.id,{});
   if(!info||!info.baseUrl||!info.chapter||!info.chapter.hash)throw new Error('O MangaDex não retornou os dados de entrega das imagens.');
@@ -2221,35 +2506,17 @@ async function libReadChapter(idx){
   const files=useSaver?info.chapter.dataSaver:info.chapter.data;
   if(!Array.isArray(files)||!files.length)throw new Error('Este episódio não possui páginas disponíveis no MangaDex.');
   const folder=useSaver?'data-saver':'data';
-  for(let i=0;i<files.length;i++){
-   if(myLoad!==reader.loadId)return;
-   const target=info.baseUrl+'/'+folder+'/'+info.chapter.hash+'/'+files[i];
-   setProgress(i/files.length*100,'Cap. '+num+': baixando imagem '+(i+1)+'/'+files.length+'…');
-   try{
-    let blob=null,lastError=null;
-    for(let attempt=1;attempt<=3;attempt++){
-     try{
-      const r=await fetch(mdProxy(target),{method:'GET',credentials:'omit',headers:{Accept:'image/avif,image/webp,image/*,*/*'}});
-      if(!r.ok)throw new Error('HTTP '+r.status+(r.headers.get('X-Cors-Error')?' · '+r.headers.get('X-Cors-Error'):''));
-      const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
-      if(type&&!type.startsWith('image/'))throw new Error('O servidor retornou '+type+' em vez de uma imagem.');
-      const data=await r.blob();
-      if(!data.size)throw new Error('A imagem recebida está vazia.');
-      blob=new Blob([data],{type:data.type||type||mimeFromName(files[i])});
-      break;
-     }catch(err){lastError=err;if(attempt<3)await new Promise(resolve=>setTimeout(resolve,500*attempt));}
-    }
-    if(!blob)throw lastError||new Error('Falha ao baixar a imagem.');
-    if(myLoad!==reader.loadId)return;
-    downloaded.push({blob,name:'Cap. '+num+' — pág. '+(i+1)});
-   }catch(err){failed++;if(!firstError)firstError=err.message;console.warn('Falha na página '+(i+1),err);}
-   setProgress(((i+1)/files.length)*100,'Cap. '+num+': '+downloaded.length+'/'+files.length+' imagens recebidas'+(failed?' · '+failed+' falha(s)':''));
-  }
+  const items=files.map((f,i)=>({url:info.baseUrl+'/'+folder+'/'+info.chapter.hash+'/'+f,name:'Cap. '+num+' — pág. '+(i+1)}));
+  const dl=await downloadOrdered(items,{
+   concurrency:4,attempts:3,
+   cancelled:()=>myLoad!==reader.loadId,
+   onProgress:(ok,bad,n)=>setProgress((ok+bad)/n*100,'Cap. '+num+': '+ok+'/'+n+' imagens recebidas'+(bad?' · '+bad+' falha(s)':'')),
+   onFlush:batch=>{if(myLoad!==reader.loadId)return;addSources(batch);runQueue();}
+  });
   if(myLoad!==reader.loadId)return;
-  if(downloaded.length){addSources(downloaded);runQueue();}
-  if(!downloaded.length)libStatus('Nenhuma imagem do episódio pôde ser carregada. '+(firstError||'Verifique a conexão e tente novamente.'),true);
-  else if(failed)libStatus(downloaded.length+' de '+files.length+' imagens foram carregadas; '+failed+' falharam. O leitor já está analisando as páginas recebidas. Primeira falha: '+firstError,true);
-  else libStatus('Episódio '+num+': '+downloaded.length+' imagens carregadas. O OCR está analisando as páginas para a leitura em voz alta.');
+  if(!dl.ok)libStatus('Nenhuma imagem do episódio pôde ser carregada. '+((dl.failures[0]&&dl.failures[0].error)||'Verifique a conexão e tente novamente.'),true);
+  else if(dl.failures.length)libStatus(dl.ok+' de '+files.length+' imagens foram carregadas. Faltaram as páginas '+dl.failures.map(f=>f.index+1).join(', ')+' ('+dl.failures[0].error+'). Toque em “Ler capítulo” para tentar de novo.',true);
+  else libStatus('Episódio '+num+': '+dl.ok+' imagens carregadas. O OCR está analisando as páginas para a leitura em voz alta.');
  }catch(e){console.error(e);libStatus('Não foi possível abrir o episódio ('+e.message+').',true);}
  finally{if(myLoad===reader.loadId)state.loading=false;}
 }
@@ -2271,6 +2538,7 @@ $('clearBtn').addEventListener('click', clearAll);
 $('reapplyBtn').addEventListener('click', reapplyFilter);
 $('darkTextToggle').addEventListener('change', reapplyFilter);
 $('colorTextToggle').addEventListener('change', reapplyFilter);
+$('srcLangSelect').addEventListener('change', () => { updateReadLang(); reapplyFilter(); });
 $('urlBtn').addEventListener('click', loadFromUrl);
 $('chapterPageBtn').addEventListener('click', importChapterPage);
 $('chapterPageUrl').addEventListener('keydown', e => { if (e.key === 'Enter') importChapterPage(); });
@@ -2324,8 +2592,7 @@ $('libNext').addEventListener('click', () => {
   if (i < reader.chapters.length) libReadChapter(i);
 });
 $('libLang').addEventListener('change', () => {
-  readLangPrefix = $('libLang').value === 'en' ? 'en' : 'pt';
-  pickVoice();
+  updateReadLang();
   if (reader.manga) openManga(reader.manga, document.querySelector('.lib-card.sel'));
 });
 
@@ -2344,6 +2611,7 @@ const PERSIST_IDS = ['bubbleOnlyToggle', 'darkTextToggle', 'colorTextToggle', 's
 try{
   const saved = JSON.parse(localStorage.getItem('murimSettings') || '{}');
   PERSIST_IDS.forEach(id => { if (typeof saved[id] === 'boolean') $(id).checked = saved[id]; });
+  if (typeof saved.srcLang === 'string' && OCR_LANGS[saved.srcLang]){ $('srcLangSelect').value = saved.srcLang; updateReadLang(); }
   if (typeof saved.rate === 'number' && saved.rate >= 0.6 && saved.rate <= 2){
     rate = saved.rate;
     $('rateRange').value = String(rate);
@@ -2352,13 +2620,14 @@ try{
 }catch(e){}
 function saveSettings(){
   try{
-    const o = { rate };
+    const o = { rate, srcLang: srcLang() };
     PERSIST_IDS.forEach(id => { o[id] = $(id).checked; });
     localStorage.setItem('murimSettings', JSON.stringify(o));
   }catch(e){}
 }
 PERSIST_IDS.forEach(id => $(id).addEventListener('change', saveSettings));
 $('rateRange').addEventListener('input', saveSettings);
+$('srcLangSelect').addEventListener('change', saveSettings);
 
 updateCounters();
 })();
